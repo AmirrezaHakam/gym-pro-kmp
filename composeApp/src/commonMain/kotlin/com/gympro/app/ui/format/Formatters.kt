@@ -1,0 +1,73 @@
+package com.gympro.app.ui.format
+
+import com.gympro.data.remote.ApiException
+import com.gympro.domain.calendar.JalaliCalendar
+import com.gympro.domain.model.LockerStatus
+import com.gympro.domain.model.PaymentChannel
+import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.StaffRole
+import com.gympro.domain.model.SubscriptionStatus
+import kotlin.math.abs
+
+fun Long.formatWithSeparators(): String {
+    val negative = this < 0L
+    val digits = abs(this).toString()
+    val grouped = buildString {
+        var count = 0
+        for (i in digits.length - 1 downTo 0) {
+            append(digits[i])
+            count++
+            if (count % 3 == 0 && i != 0) {
+                append(',')
+            }
+        }
+    }.reversed()
+    return if (negative) "-$grouped" else grouped
+}
+
+fun Long.formatToman(): String = "${formatWithSeparators()} تومان"
+
+fun Long.formatJalaliDate(): String =
+    JalaliCalendar.toJalali(this).date.formatIsoLike()
+
+fun Long.formatJalaliDateTime(): String =
+    JalaliCalendar.toJalali(this).formatDateTime()
+
+fun StaffRole.labelFa(): String = when (this) {
+    StaffRole.OWNER -> "مالک / مدیر کل"
+    StaffRole.MANAGER -> "مدیر باشگاه"
+    StaffRole.RECEPTIONIST -> "پذیرش"
+}
+
+fun PlanType.labelFa(): String = when (this) {
+    PlanType.UNLIMITED_TIME -> "نامحدود زمانی"
+    PlanType.SESSION_PACK -> "پکیج جلسه‌ای"
+    PlanType.VIP_COACHING_ADDON -> "مربیگری VIP"
+}
+
+fun SubscriptionStatus.labelFa(): String = when (this) {
+    SubscriptionStatus.ACTIVE -> "فعال"
+    SubscriptionStatus.FROZEN -> "فریز شده"
+    SubscriptionStatus.EXPIRED -> "منقضی"
+    SubscriptionStatus.DEPLETED -> "اتمام جلسات"
+    SubscriptionStatus.CANCELED -> "لغو شده"
+}
+
+fun LockerStatus.labelFa(): String = when (this) {
+    LockerStatus.AVAILABLE -> "آزاد"
+    LockerStatus.OCCUPIED -> "اشغال شده"
+    LockerStatus.OUT_OF_SERVICE -> "خارج از سرویس"
+}
+
+fun PaymentChannel.labelFa(): String = when (this) {
+    PaymentChannel.CASH -> "نقد"
+    PaymentChannel.POS_CARD -> "کارتخوان"
+    PaymentChannel.BANK_TRANSFER -> "کارت به کارت"
+    PaymentChannel.WALLET_DEDUCT -> "کیف پول"
+    PaymentChannel.CREDIT_DEBT -> "نسیه / اعتبار"
+}
+
+fun Throwable.toUserMessageFa(): String = when (this) {
+    is ApiException -> messageFa
+    else -> message?.takeIf { it.isNotBlank() } ?: "خطای غیرمنتظره رخ داد."
+}

@@ -1,0 +1,166 @@
+package com.gympro.data.local
+
+import androidx.room.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.gympro.data.remote.HttpClientFactory
+import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.model.CheckIn
+import com.gympro.domain.model.CheckInStatus
+import com.gympro.domain.model.Locker
+import com.gympro.domain.model.LockerStatus
+import com.gympro.domain.model.Member
+import com.gympro.domain.model.MembershipPlan
+import com.gympro.domain.model.PaymentChannel
+import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.Shift
+import com.gympro.domain.model.ShiftStatus
+import com.gympro.domain.model.Subscription
+import com.gympro.domain.model.SubscriptionStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+class RoomCacheRoundTripTest {
+    private val json = HttpClientFactory.createJson()
+
+    @Test
+    fun roomCacheEntitiesRoundTripWithBundledSqliteDriver() = runTest {
+        val tempDir = Files.createTempDirectory("gympro-room-test").toFile()
+        val dbFile = File(tempDir, "cache.db")
+        val db = Room.databaseBuilder<GymCacheDatabase>(name = dbFile.absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
+            .build()
+
+        try {
+            val member = Member(
+                id = "m-1",
+                memberCode = "GYM-1001",
+                fullName = "سارا محمدی",
+                mobile = "09121234567",
+                walletBalanceToman = 250_000L,
+                creditDebtLimitToman = 100_000L,
+                isActive = true,
+                createdAtMs = 1000L,
+                updatedAtMs = 1000L,
+            )
+            db.memberDao().upsert(member.toEntity())
+            val foundMembers = db.memberDao().search("سارا", limit = 10, offset = 0)
+            assertEquals(1, foundMembers.size)
+            assertEquals(member, foundMembers.first().toDomain())
+
+            val plan = MembershipPlan(
+                id = "plan-1",
+                title = "۱۲ جلسه‌ای",
+                planType = PlanType.SESSION_PACK,
+                durationDays = 45,
+                includedSessions = 12,
+                maxFreezeDays = 5,
+                priceToman = 1_200_000L,
+                isActive = true,
+                sortOrder = 1,
+                createdAtMs = 1000L,
+                updatedAtMs = 1000L,
+            )
+            db.planDao().upsert(plan.toEntity())
+            assertEquals(listOf(plan), db.planDao().list(activeOnly = true).map { it.toDomain() })
+
+            val sub = Subscription(
+                id = "sub-1",
+                memberId = "m-1",
+                planId = "plan-1",
+                planTitleSnapshot = "۱۲ جلسه‌ای",
+                planType = PlanType.SESSION_PACK,
+                status = SubscriptionStatus.ACTIVE,
+                startsAtMs = 1000L,
+                originalEndsAtMs = 2000L,
+                effectiveEndsAtMs = 2000L,
+                totalSessions = 12,
+                remainingSessions = 11,
+                maxFreezeDays = 5,
+                usedFreezeDays = 0,
+                createdByStaffId = "staff-1",
+                createdAtMs = 1000L,
+                updatedAtMs = 1000L,
+            )
+            db.subscriptionDao().upsert(sub.toEntity())
+            assertEquals(listOf(sub), db.subscriptionDao().getByMemberId("m-1").map { it.toDomain() })
+
+            val locker = Locker(
+                id = "lock-1",
+                lockerNumber = "M-01",
+                zone = "GENERAL",
+                status = LockerStatus.OCCUPIED,
+                currentCheckInId = "chk-1",
+                updatedAtMs = 1500L,
+            )
+            db.lockerDao().upsert(locker.toEntity())
+            assertEquals(listOf(locker), db.lockerDao().list(null).map { it.toDomain() })
+
+            val checkInDto = ActiveCheckInDto(
+                checkIn = CheckIn(
+                    id = "chk-1",
+                    memberId = "m-1",
+                    subscriptionId = "sub-1",
+                    lockerId = "lock-1",
+                    shiftId = "shift-1",
+                    staffId = "staff-1",
+                    idempotencyKey = "idem-1",
+                    sessionDeducted = true,
+                    status = CheckInStatus.CHECKED_IN,
+                    checkedInAtMs = 1500L,
+                ),
+                memberName = "سارا محمدی",
+                memberCode = "GYM-1001",
+                lockerNumber = "M-01",
+                remainingSessions = 11,
+                effectiveEndsAtMs = 2000L,
+            )
+            db.activeCheckInDao().upsert(checkInDto.toEntity())
+            assertEquals(listOf(checkInDto), db.activeCheckInDao().listAll().map { it.toDomain() })
+            db.activeCheckInDao().deleteById("chk-1")
+            assertEquals(0, db.activeCheckInDao().listAll().size)
+
+            val shiftDto = ShiftDetailDto(
+                shift = Shift(
+                    id = "shift-1",
+                    title = "شیفت صبح",
+                    openedByStaffId = "staff-1",
+                    status = ShiftStatus.OPEN,
+                    openedAtMs = 1000L,
+                    openingCashToman = 500_000L,
+                    expectedCashToman = 500_000L,
+                ),
+                liveExpectedCashToman = 1_700_000L,
+                paymentBreakdownToman = mapOf(PaymentChannel.CASH to 1_200_000L),
+            )
+            db.shiftDao().upsert(shiftDto.toEntity(json))
+            val loadedShift = db.shiftDao().getCurrent()?.toDomain(json)
+            assertNotNull(loadedShift)
+            assertEquals(shiftDto, loadedShift)
+            db.shiftDao().clearAll()
+            assertNull(db.shiftDao().getCurrent())
+
+            val pending = PendingMutationEntity(
+                idempotencyKey = "pending-1",
+                endpoint = "/api/v1/check-ins",
+                method = "POST",
+                payloadJson = """{"memberId":"m-1"}""",
+                createdAtMs = 2000L,
+            )
+            db.pendingMutationDao().enqueue(pending)
+            assertEquals(listOf(pending), db.pendingMutationDao().listAll())
+            db.pendingMutationDao().deleteByKey("pending-1")
+            assertEquals(0, db.pendingMutationDao().listAll().size)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+}

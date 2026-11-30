@@ -1,0 +1,32 @@
+package com.gympro.app.di
+
+import com.gympro.app.feature.auth.AuthViewModel
+import com.gympro.app.feature.checkin.CheckInViewModel
+import com.gympro.app.feature.members.MembersViewModel
+import com.gympro.app.feature.settings.SettingsViewModel
+import com.gympro.app.feature.shell.AppShellViewModel
+import org.koin.core.module.Module
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.module
+
+fun appModule(): Module = module {
+    viewModel { AuthViewModel(authRepository = get(), appConfigStore = get()) }
+    viewModel {
+        AppShellViewModel(
+            shiftRepository = get(),
+            authRepository = get(),
+            sessionManager = get(),
+        )
+    }
+    viewModel { CheckInViewModel(checkInRepository = get(), memberRepository = get()) }
+    viewModel { MembersViewModel(memberRepository = get(), subscriptionRepository = get()) }
+    viewModel {
+        SettingsViewModel(
+            subscriptionRepository = get(),
+            checkInRepository = get(),
+            lockerAdminRepository = get(),
+            authRepository = get(),
+            staffAdminRepository = get(),
+        )
+    }
+}

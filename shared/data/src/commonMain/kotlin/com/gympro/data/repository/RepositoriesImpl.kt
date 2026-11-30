@@ -1,0 +1,534 @@
+package com.gympro.data.repository
+
+import com.gympro.data.local.GymCacheDatabase
+import com.gympro.data.local.toDomain
+import com.gympro.data.local.toEntity
+import com.gympro.data.remote.ApiException
+import com.gympro.data.remote.GymProApiClient
+import com.gympro.data.remote.clearCachedBearerTokens
+import com.gympro.data.storage.AppConfigStore
+import com.gympro.data.storage.TokenSession
+import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.AuthResponse
+import com.gympro.domain.dto.CheckInResultDto
+import com.gympro.domain.dto.CreateCheckInRequest
+import com.gympro.domain.dto.CreateLockerRequest
+import com.gympro.domain.dto.CreateMemberRequest
+import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.CreateStaffRequest
+import com.gympro.domain.dto.CreateSubscriptionRequest
+import com.gympro.domain.dto.CreateSubscriptionResponse
+import com.gympro.domain.dto.FreezeSubscriptionRequest
+import com.gympro.domain.dto.LoginRequest
+import com.gympro.domain.dto.MemberDetailDto
+import com.gympro.domain.dto.MemberSummaryDto
+import com.gympro.domain.dto.OpenShiftRequest
+import com.gympro.domain.dto.PagedResponse
+import com.gympro.domain.dto.PinSwitchRequest
+import com.gympro.domain.dto.RefreshResponse
+import com.gympro.domain.dto.RefreshTokenRequest
+import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.UpdateLockerRequest
+import com.gympro.domain.dto.UpdateMemberRequest
+import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.dto.VoidCheckInRequest
+import com.gympro.domain.model.AuditLog
+import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.Locker
+import com.gympro.domain.model.LockerStatus
+import com.gympro.domain.model.MembershipPlan
+import com.gympro.domain.model.Product
+import com.gympro.domain.model.SubscriptionStatus
+import com.gympro.domain.repository.AuditRepository
+import com.gympro.domain.repository.AuthRepository
+import com.gympro.domain.repository.CheckInRepository
+import com.gympro.domain.repository.MemberRepository
+import com.gympro.domain.repository.PosRepository
+import com.gympro.domain.repository.ShiftRepository
+import com.gympro.domain.repository.SubscriptionRepository
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+
+interface StaffAdminRepository {
+    suspend fun createStaff(request: CreateStaffRequest, idempotencyKey: String): Result<StaffSummaryDto>
+    fun logout()
+}
+
+interface LockerAdminRepository {
+    suspend fun createLocker(request: CreateLockerRequest, idempotencyKey: String): Result<Locker>
+    suspend fun updateLocker(lockerId: String, request: UpdateLockerRequest, idempotencyKey: String): Result<Locker>
+}
+
+class AuthRepositoryImpl(
+    private val api: GymProApiClient,
+    private val httpClient: HttpClient,
+    private val sessionManager: SessionManager,
+    private val appConfigStore: AppConfigStore,
+) : AuthRepository, StaffAdminRepository {
+
+    override suspend fun login(
+        identifier: String,
+        password: String,
+        deviceId: String,
+        deviceName: String,
+    ): Result<AuthResponse> = executeOnline(sessionManager) {
+        val resp = api.login(
+            LoginRequest(
+                identifier = identifier,
+                password = password,
+                deviceId = deviceId,
+                deviceName = deviceName,
+            )
+        )
+        httpClient.clearCachedBearerTokens()
+        sessionManager.onAuthenticated(
+            TokenSession(
+                accessToken = resp.accessToken,
+                refreshToken = resp.refreshToken,
+                expiresAtMs = resp.expiresAtMs,
+                staff = resp.staff,
+                deviceId = deviceId,
+            )
+        )
+        resp
+    }
+
+    override suspend fun refresh(refreshToken: String, deviceId: String): Result<RefreshResponse> =
+        executeOnline(sessionManager) {
+            api.refresh(RefreshTokenRequest(refreshToken = refreshToken, deviceId = deviceId))
+        }
+
+    override suspend fun pinSwitch(
+        targetStaffId: String,
+        pin: String,
+        deviceId: String,
+    ): Result<AuthResponse> = executeOnline(sessionManager) {
+        val resp = api.pinSwitch(
+            PinSwitchRequest(
+                targetStaffId = targetStaffId,
+                pin = pin,
+                deviceId = deviceId,
+            )
+        )
+        httpClient.clearCachedBearerTokens()
+        sessionManager.onAuthenticated(
+            TokenSession(
+                accessToken = resp.accessToken,
+                refreshToken = resp.refreshToken,
+                expiresAtMs = resp.expiresAtMs,
+                staff = resp.staff,
+                deviceId = deviceId,
+            )
+        )
+        resp
+    }
+
+    override suspend fun listStaff(activeOnly: Boolean): Result<List<StaffSummaryDto>> =
+        executeOnline(sessionManager) {
+            api.listStaff(activeOnly)
+        }
+
+    override suspend fun createStaff(
+        request: CreateStaffRequest,
+        idempotencyKey: String,
+    ): Result<StaffSummaryDto> = executeOnline(sessionManager) {
+        api.createStaff(request, idempotencyKey)
+    }
+
+    override fun logout() {
+        httpClient.clearCachedBearerTokens()
+        sessionManager.onLoggedOut()
+    }
+
+    fun defaultDeviceId(): String = appConfigStore.getOrCreateDeviceId()
+    fun defaultDeviceName(): String = appConfigStore.getDeviceName()
+}
+
+class ShiftRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val json: Json,
+    private val sessionManager: SessionManager,
+) : ShiftRepository {
+
+    override suspend fun getCurrentShift(): Result<ShiftDetailDto?> {
+        return try {
+            val remote = api.getCurrentShift()
+            sessionManager.markOnline()
+            if (remote == null) {
+                db.shiftDao().clearAll()
+            } else {
+                db.shiftDao().upsert(remote.toEntity(json))
+            }
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val cached = db.shiftDao().getCurrent()?.toDomain(json)
+                Result.success(cached)
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun openShift(
+        request: OpenShiftRequest,
+        idempotencyKey: String,
+    ): Result<ShiftDetailDto> = executeOnline(sessionManager) {
+        val opened = api.openShift(request, idempotencyKey)
+        db.shiftDao().upsert(opened.toEntity(json))
+        opened
+    }
+
+    override suspend fun getShiftCashLedger(
+        shiftId: String,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<CashLedgerEntry>> = executeOnline(sessionManager) {
+        api.getShiftCashLedger(shiftId, page, pageSize)
+    }
+}
+
+class MemberRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val sessionManager: SessionManager,
+) : MemberRepository {
+
+    override suspend fun searchMembers(
+        query: String,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<MemberSummaryDto>> {
+        return try {
+            val remote = api.searchMembers(query = query, page = page, pageSize = pageSize)
+            sessionManager.markOnline()
+            db.memberDao().upsertAll(remote.items.map { it.member.toEntity() })
+            val activeSubs = remote.items.mapNotNull { it.activeSubscription?.toEntity() }
+            if (activeSubs.isNotEmpty()) {
+                db.subscriptionDao().upsertAll(activeSubs)
+            }
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val safePage = page.coerceAtLeast(1)
+                val safeSize = pageSize.coerceIn(1, 100)
+                val offset = (safePage - 1) * safeSize
+                val members = db.memberDao().search(query.trim(), safeSize, offset).map { it.toDomain() }
+                val total = db.memberDao().countSearch(query.trim())
+                val summaries = members.map { member ->
+                    val subs = db.subscriptionDao().getByMemberId(member.id).map { it.toDomain() }
+                    val activeSub = subs.firstOrNull {
+                        it.status == SubscriptionStatus.ACTIVE || it.status == SubscriptionStatus.FROZEN
+                    }
+                    MemberSummaryDto(member = member, activeSubscription = activeSub)
+                }
+                Result.success(
+                    PagedResponse(
+                        items = summaries,
+                        page = safePage,
+                        pageSize = safeSize,
+                        totalCount = total,
+                    )
+                )
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun getMemberDetail(memberId: String): Result<MemberDetailDto> {
+        return try {
+            val remote = api.getMemberDetail(memberId)
+            sessionManager.markOnline()
+            db.memberDao().upsert(remote.member.toEntity())
+            db.subscriptionDao().upsertAll(remote.subscriptions.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val cachedMember = db.memberDao().getById(memberId)?.toDomain()
+                if (cachedMember != null) {
+                    val subs = db.subscriptionDao().getByMemberId(memberId).map { it.toDomain() }
+                    Result.success(
+                        MemberDetailDto(
+                            member = cachedMember,
+                            subscriptions = subs,
+                            recentCheckIns = emptyList(),
+                        )
+                    )
+                } else {
+                    Result.failure(ex)
+                }
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun createMember(
+        request: CreateMemberRequest,
+        idempotencyKey: String,
+    ): Result<MemberDetailDto> = executeOnline(sessionManager) {
+        val created = api.createMember(request, idempotencyKey)
+        db.memberDao().upsert(created.member.toEntity())
+        created
+    }
+
+    override suspend fun updateMember(
+        memberId: String,
+        request: UpdateMemberRequest,
+        idempotencyKey: String,
+    ): Result<MemberDetailDto> = executeOnline(sessionManager) {
+        val updated = api.updateMember(memberId, request, idempotencyKey)
+        db.memberDao().upsert(updated.member.toEntity())
+        db.subscriptionDao().upsertAll(updated.subscriptions.map { it.toEntity() })
+        updated
+    }
+}
+
+class SubscriptionRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val sessionManager: SessionManager,
+) : SubscriptionRepository {
+
+    override suspend fun listPlans(activeOnly: Boolean): Result<List<MembershipPlan>> {
+        return try {
+            val remote = api.listPlans(activeOnly)
+            sessionManager.markOnline()
+            db.planDao().upsertAll(remote.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                Result.success(db.planDao().list(activeOnly).map { it.toDomain() })
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun createPlan(
+        request: CreatePlanRequest,
+        idempotencyKey: String,
+    ): Result<MembershipPlan> = executeOnline(sessionManager) {
+        val plan = api.createPlan(request, idempotencyKey)
+        db.planDao().upsert(plan.toEntity())
+        plan
+    }
+
+    override suspend fun updatePlan(
+        planId: String,
+        request: UpdatePlanRequest,
+        idempotencyKey: String,
+    ): Result<MembershipPlan> = executeOnline(sessionManager) {
+        val plan = api.updatePlan(planId, request, idempotencyKey)
+        db.planDao().upsert(plan.toEntity())
+        plan
+    }
+
+    override suspend fun createSubscription(
+        request: CreateSubscriptionRequest,
+        idempotencyKey: String,
+    ): Result<CreateSubscriptionResponse> = executeOnline(sessionManager) {
+        val resp = api.createSubscription(request, idempotencyKey)
+        db.subscriptionDao().upsert(resp.subscription.toEntity())
+        resp
+    }
+
+    override suspend fun freezeSubscription(
+        subscriptionId: String,
+        request: FreezeSubscriptionRequest,
+        idempotencyKey: String,
+    ): Result<SubscriptionWithFreezeDto> = executeOnline(sessionManager) {
+        val resp = api.freezeSubscription(subscriptionId, request, idempotencyKey)
+        db.subscriptionDao().upsert(resp.subscription.toEntity())
+        resp
+    }
+
+    override suspend fun unfreezeSubscription(
+        subscriptionId: String,
+        idempotencyKey: String,
+    ): Result<SubscriptionWithFreezeDto> = executeOnline(sessionManager) {
+        val resp = api.unfreezeSubscription(subscriptionId, idempotencyKey)
+        db.subscriptionDao().upsert(resp.subscription.toEntity())
+        resp
+    }
+}
+
+class CheckInRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val sessionManager: SessionManager,
+) : CheckInRepository, LockerAdminRepository {
+
+    override suspend fun listActiveCheckIns(): Result<List<ActiveCheckInDto>> {
+        return try {
+            val remote = api.listActiveCheckIns()
+            sessionManager.markOnline()
+            db.activeCheckInDao().clearAll()
+            db.activeCheckInDao().upsertAll(remote.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                Result.success(db.activeCheckInDao().listAll().map { it.toDomain() })
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun checkIn(
+        request: CreateCheckInRequest,
+        idempotencyKey: String,
+    ): Result<CheckInResultDto> = executeOnline(sessionManager) {
+        val result = api.checkIn(request, idempotencyKey)
+        db.subscriptionDao().upsert(result.subscription.toEntity())
+        result.locker?.let { db.lockerDao().upsert(it.toEntity()) }
+        val memberCode = db.memberDao().getById(result.checkIn.memberId)?.memberCode ?: ""
+        db.activeCheckInDao().upsert(
+            ActiveCheckInDto(
+                checkIn = result.checkIn,
+                memberName = result.memberName,
+                memberCode = memberCode,
+                lockerNumber = result.locker?.lockerNumber,
+                remainingSessions = result.subscription.remainingSessions,
+                effectiveEndsAtMs = result.subscription.effectiveEndsAtMs,
+            ).toEntity()
+        )
+        result
+    }
+
+    override suspend fun checkOut(
+        checkInId: String,
+        idempotencyKey: String,
+    ): Result<CheckInResultDto> = executeOnline(sessionManager) {
+        val result = api.checkOut(checkInId, idempotencyKey)
+        db.activeCheckInDao().deleteById(checkInId)
+        result.locker?.let { db.lockerDao().upsert(it.toEntity()) }
+        result
+    }
+
+    override suspend fun voidCheckIn(
+        checkInId: String,
+        reason: String,
+        idempotencyKey: String,
+    ): Result<CheckInResultDto> = executeOnline(sessionManager) {
+        val result = api.voidCheckIn(checkInId, VoidCheckInRequest(reason), idempotencyKey)
+        db.activeCheckInDao().deleteById(checkInId)
+        db.subscriptionDao().upsert(result.subscription.toEntity())
+        result.locker?.let { db.lockerDao().upsert(it.toEntity()) }
+        result
+    }
+
+    override suspend fun listLockers(zone: String?): Result<List<Locker>> {
+        return try {
+            val remote = api.listLockers(zone)
+            sessionManager.markOnline()
+            if (zone.isNullOrBlank()) {
+                db.lockerDao().clearAll()
+            }
+            db.lockerDao().upsertAll(remote.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                Result.success(db.lockerDao().list(zone).map { it.toDomain() })
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun createLocker(
+        request: CreateLockerRequest,
+        idempotencyKey: String,
+    ): Result<Locker> = executeOnline(sessionManager) {
+        val locker = api.createLocker(request, idempotencyKey)
+        db.lockerDao().upsert(locker.toEntity())
+        locker
+    }
+
+    override suspend fun updateLocker(
+        lockerId: String,
+        request: UpdateLockerRequest,
+        idempotencyKey: String,
+    ): Result<Locker> = executeOnline(sessionManager) {
+        val locker = api.updateLocker(lockerId, request, idempotencyKey)
+        db.lockerDao().upsert(locker.toEntity())
+        locker
+    }
+}
+
+class PosRepositoryStubImpl : PosRepository {
+    override suspend fun listProducts(category: String?, activeOnly: Boolean): Result<List<Product>> =
+        Result.success(emptyList())
+
+    override suspend fun listInvoices(
+        shiftId: String?,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<Invoice>> =
+        Result.success(PagedResponse(emptyList(), page, pageSize, 0L))
+}
+
+class AuditRepositoryStubImpl : AuditRepository {
+    override suspend fun listAuditLogs(page: Int, pageSize: Int): Result<PagedResponse<AuditLog>> =
+        Result.success(PagedResponse(emptyList(), page, pageSize, 0L))
+}
+
+private suspend inline fun <T> executeOnline(
+    sessionManager: SessionManager,
+    crossinline block: suspend () -> T,
+): Result<T> {
+    return try {
+        val res = block()
+        sessionManager.markOnline()
+        Result.success(res)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (ex: ApiException) {
+        if (ex.isNetworkError) {
+            sessionManager.markOffline()
+        } else {
+            sessionManager.markOnline()
+        }
+        Result.failure(ex)
+    } catch (ex: Exception) {
+        Result.failure(ex)
+    }
+}
+
+fun LockerStatus.isAssignable(): Boolean = this == LockerStatus.AVAILABLE
