@@ -1,0 +1,253 @@
+package com.gympro.domain.dto
+
+import com.gympro.domain.model.CheckIn
+import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.Locker
+import com.gympro.domain.model.LockerStatus
+import com.gympro.domain.model.Member
+import com.gympro.domain.model.MembershipPlan
+import com.gympro.domain.model.PaymentChannel
+import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.Shift
+import com.gympro.domain.model.StaffRole
+import com.gympro.domain.model.Subscription
+import com.gympro.domain.model.SubscriptionFreeze
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ApiErrorDetail(
+    val code: String,
+    val messageFa: String,
+    val details: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class ApiErrorResponse(
+    val error: ApiErrorDetail,
+)
+
+@Serializable
+data class PagedResponse<T>(
+    val items: List<T>,
+    val page: Int,
+    val pageSize: Int,
+    val totalCount: Long,
+)
+
+@Serializable
+data class ItemsResponse<T>(
+    val items: List<T>,
+)
+
+@Serializable
+data class StaffSummaryDto(
+    val id: String,
+    val fullName: String,
+    val username: String,
+    val mobile: String,
+    val role: StaffRole,
+    val allowPinSwitch: Boolean,
+    val isActive: Boolean,
+)
+
+@Serializable
+data class CreateStaffRequest(
+    val fullName: String,
+    val username: String,
+    val mobile: String,
+    val role: StaffRole,
+    val password: String,
+    val pin: String? = null,
+    val allowPinSwitch: Boolean = true,
+)
+
+@Serializable
+data class UpdateStaffRequest(
+    val role: StaffRole? = null,
+    val isActive: Boolean? = null,
+    val pin: String? = null,
+    val password: String? = null,
+    val allowPinSwitch: Boolean? = null,
+)
+
+@Serializable
+data class LoginRequest(
+    val identifier: String,
+    val password: String,
+    val deviceId: String,
+    val deviceName: String,
+)
+
+@Serializable
+data class RefreshTokenRequest(
+    val refreshToken: String,
+    val deviceId: String,
+)
+
+@Serializable
+data class PinSwitchRequest(
+    val targetStaffId: String,
+    val pin: String,
+    val deviceId: String,
+)
+
+@Serializable
+data class AuthResponse(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAtMs: Long,
+    val staff: StaffSummaryDto,
+)
+
+@Serializable
+data class RefreshResponse(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAtMs: Long,
+)
+
+@Serializable
+data class OpenShiftRequest(
+    val title: String,
+    val openingCashToman: Long,
+)
+
+@Serializable
+data class ShiftDetailDto(
+    val shift: Shift,
+    val liveExpectedCashToman: Long,
+    val paymentBreakdownToman: Map<PaymentChannel, Long> = emptyMap(),
+)
+
+@Serializable
+data class CreateMemberRequest(
+    val fullName: String,
+    val mobile: String,
+    val nationalCode: String? = null,
+    val emergencyContactName: String? = null,
+    val emergencyContactPhone: String? = null,
+    val notes: String = "",
+    val creditDebtLimitToman: Long = 0L,
+)
+
+@Serializable
+data class UpdateMemberRequest(
+    val fullName: String? = null,
+    val mobile: String? = null,
+    val nationalCode: String? = null,
+    val emergencyContactName: String? = null,
+    val emergencyContactPhone: String? = null,
+    val notes: String? = null,
+    val creditDebtLimitToman: Long? = null,
+    val isActive: Boolean? = null,
+)
+
+@Serializable
+data class MemberSummaryDto(
+    val member: Member,
+    val activeSubscription: Subscription? = null,
+)
+
+@Serializable
+data class MemberDetailDto(
+    val member: Member,
+    val subscriptions: List<Subscription>,
+    val recentCheckIns: List<CheckIn>,
+)
+
+@Serializable
+data class CreatePlanRequest(
+    val title: String,
+    val planType: PlanType,
+    val durationDays: Int,
+    val includedSessions: Int? = null,
+    val maxFreezeDays: Int = 0,
+    val priceToman: Long,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class UpdatePlanRequest(
+    val title: String? = null,
+    val durationDays: Int? = null,
+    val includedSessions: Int? = null,
+    val maxFreezeDays: Int? = null,
+    val priceToman: Long? = null,
+    val isActive: Boolean? = null,
+    val sortOrder: Int? = null,
+)
+
+@Serializable
+data class PaymentSplitDto(
+    val channel: PaymentChannel,
+    val amountToman: Long,
+)
+
+@Serializable
+data class CreateSubscriptionRequest(
+    val memberId: String,
+    val planId: String,
+    val startsAtMs: Long? = null,
+    val discountToman: Long = 0L,
+    val payments: List<PaymentSplitDto>,
+)
+
+@Serializable
+data class CreateSubscriptionResponse(
+    val subscription: Subscription,
+    val invoice: Invoice,
+)
+
+@Serializable
+data class FreezeSubscriptionRequest(
+    val days: Int,
+    val reason: String = "",
+)
+
+@Serializable
+data class SubscriptionWithFreezeDto(
+    val subscription: Subscription,
+    val activeFreeze: SubscriptionFreeze? = null,
+)
+
+@Serializable
+data class CreateCheckInRequest(
+    val memberId: String,
+    val subscriptionId: String? = null,
+    val lockerId: String? = null,
+    val notes: String = "",
+)
+
+@Serializable
+data class VoidCheckInRequest(
+    val reason: String,
+)
+
+@Serializable
+data class CheckInResultDto(
+    val checkIn: CheckIn,
+    val subscription: Subscription,
+    val locker: Locker? = null,
+    val memberName: String,
+)
+
+@Serializable
+data class ActiveCheckInDto(
+    val checkIn: CheckIn,
+    val memberName: String,
+    val memberCode: String,
+    val lockerNumber: String? = null,
+    val remainingSessions: Int? = null,
+    val effectiveEndsAtMs: Long,
+)
+
+@Serializable
+data class CreateLockerRequest(
+    val lockerNumber: String,
+    val zone: String = "GENERAL",
+)
+
+@Serializable
+data class UpdateLockerRequest(
+    val status: LockerStatus,
+)

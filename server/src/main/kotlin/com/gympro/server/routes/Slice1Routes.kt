@@ -1,0 +1,310 @@
+package com.gympro.server.routes
+
+import com.gympro.domain.dto.CreateCheckInRequest
+import com.gympro.domain.dto.CreateLockerRequest
+import com.gympro.domain.dto.CreateMemberRequest
+import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.CreateStaffRequest
+import com.gympro.domain.dto.CreateSubscriptionRequest
+import com.gympro.domain.dto.FreezeSubscriptionRequest
+import com.gympro.domain.dto.ItemsResponse
+import com.gympro.domain.dto.LoginRequest
+import com.gympro.domain.dto.OpenShiftRequest
+import com.gympro.domain.dto.PinSwitchRequest
+import com.gympro.domain.dto.RefreshTokenRequest
+import com.gympro.domain.dto.UpdateLockerRequest
+import com.gympro.domain.dto.UpdateMemberRequest
+import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.dto.VoidCheckInRequest
+import com.gympro.domain.model.StaffRole
+import com.gympro.server.plugins.requireRoles
+import com.gympro.server.plugins.requireStaff
+import com.gympro.server.service.AuthService
+import com.gympro.server.service.CheckInAndLockerService
+import com.gympro.server.service.IdempotencyService
+import com.gympro.server.service.MemberAndPlanService
+import com.gympro.server.service.ShiftService
+import com.gympro.server.service.SubscriptionService
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.auth.authenticate
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+
+fun Route.registerSlice1Routes(
+    idempotency: IdempotencyService,
+    authService: AuthService,
+    shiftService: ShiftService,
+    memberAndPlanService: MemberAndPlanService,
+    subscriptionService: SubscriptionService,
+    checkInAndLockerService: CheckInAndLockerService,
+) {
+    get("/health") {
+        call.respondText("""{"status":"ok"}""", ContentType.Application.Json, HttpStatusCode.OK)
+    }
+
+    route("/api/v1") {
+        // Public Auth
+        route("/auth") {
+            post("/login") {
+                val req = call.receive<LoginRequest>()
+                call.respond(HttpStatusCode.OK, authService.login(req))
+            }
+            post("/refresh") {
+                val req = call.receive<RefreshTokenRequest>()
+                call.respond(HttpStatusCode.OK, authService.refresh(req))
+            }
+        }
+
+        authenticate("auth-jwt") {
+            // PIN quick-switch (MANAGER & RECEPTIONIST only)
+            route("/auth") {
+                requireRoles(StaffRole.MANAGER, StaffRole.RECEPTIONIST) {
+                    post("/pin-switch") {
+                        val staff = call.requireStaff()
+                        val req = call.receive<PinSwitchRequest>()
+                        call.respond(HttpStatusCode.OK, authService.pinSwitch(staff, req))
+                    }
+                }
+            }
+
+            // Staff
+            route("/staff") {
+                get {
+                    val activeOnly = call.request.queryParameters["activeOnly"]?.toBooleanStrictOrNull() ?: true
+                    call.respond(HttpStatusCode.OK, ItemsResponse(authService.listStaff(activeOnly)))
+                }
+                requireRoles(StaffRole.OWNER) {
+                    post {
+                        val staff = call.requireStaff()
+                        idempotency.executeIdempotent<CreateStaffRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.Created,
+                        ) { req ->
+                            authService.createStaff(staff.staffId, req)
+                        }
+                    }
+                }
+            }
+
+            // Shifts
+            route("/shifts") {
+                get("/current") {
+                    val current = shiftService.getCurrentShift()
+                    if (current == null) {
+                        call.respondText("null", ContentType.Application.Json, HttpStatusCode.OK)
+                    } else {
+                        call.respond(HttpStatusCode.OK, current)
+                    }
+                }
+                post("/open") {
+                    val staff = call.requireStaff()
+                    idempotency.executeIdempotent<OpenShiftRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.Created,
+                    ) { req ->
+                        shiftService.openShiftInTx(staff.staffId, req)
+                    }
+                }
+                get("/{id}/cash-ledger") {
+                    val staff = call.requireStaff()
+                    val shiftId = call.parameters["id"]!!
+                    val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
+                    val pageSize = call.request.queryParameters["pageSize"]?.toIntOrNull() ?: 50
+                    call.respond(
+                        HttpStatusCode.OK,
+                        shiftService.getShiftCashLedger(shiftId, staff.role, page, pageSize),
+                    )
+                }
+            }
+
+            // Members
+            route("/members") {
+                get {
+                    val q = call.request.queryParameters["q"] ?: ""
+                    val status = call.request.queryParameters["status"] ?: "ALL"
+                    val hasDebt = call.request.queryParameters["hasDebt"]?.toBooleanStrictOrNull()
+                    val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
+                    val pageSize = call.request.queryParameters["pageSize"]?.toIntOrNull() ?: 25
+                    call.respond(
+                        HttpStatusCode.OK,
+                        memberAndPlanService.searchMembers(q, status, hasDebt, page, pageSize),
+                    )
+                }
+                get("/{id}") {
+                    val memberId = call.parameters["id"]!!
+                    call.respond(HttpStatusCode.OK, memberAndPlanService.getMemberDetail(memberId))
+                }
+                post {
+                    val staff = call.requireStaff()
+                    idempotency.executeIdempotent<CreateMemberRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.Created,
+                    ) { req ->
+                        memberAndPlanService.createMemberInTx(staff.staffId, req)
+                    }
+                }
+                patch("/{id}") {
+                    val staff = call.requireStaff()
+                    val memberId = call.parameters["id"]!!
+                    idempotency.executeIdempotent<UpdateMemberRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.OK,
+                    ) { req ->
+                        memberAndPlanService.updateMemberInTx(staff.staffId, staff.role, memberId, req)
+                    }
+                }
+            }
+
+            // Membership Plans
+            route("/plans") {
+                get {
+                    val activeOnly = call.request.queryParameters["activeOnly"]?.toBooleanStrictOrNull() ?: true
+                    call.respond(HttpStatusCode.OK, ItemsResponse(memberAndPlanService.listPlans(activeOnly)))
+                }
+                requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
+                    post {
+                        val staff = call.requireStaff()
+                        idempotency.executeIdempotent<CreatePlanRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.Created,
+                        ) { req ->
+                            memberAndPlanService.createPlanInTx(staff.staffId, req)
+                        }
+                    }
+                    patch("/{id}") {
+                        val staff = call.requireStaff()
+                        val planId = call.parameters["id"]!!
+                        idempotency.executeIdempotent<UpdatePlanRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.OK,
+                        ) { req ->
+                            memberAndPlanService.updatePlanInTx(staff.staffId, planId, req)
+                        }
+                    }
+                }
+            }
+
+            // Subscriptions
+            route("/subscriptions") {
+                post {
+                    val staff = call.requireStaff()
+                    idempotency.executeIdempotent<CreateSubscriptionRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.Created,
+                    ) { req ->
+                        subscriptionService.createSubscriptionInTx(staff.staffId, req)
+                    }
+                }
+                post("/{id}/freeze") {
+                    val staff = call.requireStaff()
+                    val subId = call.parameters["id"]!!
+                    idempotency.executeIdempotent<FreezeSubscriptionRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.OK,
+                    ) { req ->
+                        subscriptionService.freezeSubscriptionInTx(staff.staffId, subId, req)
+                    }
+                }
+                post("/{id}/unfreeze") {
+                    val staff = call.requireStaff()
+                    val subId = call.parameters["id"]!!
+                    idempotency.executeIdempotent<Unit, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.OK,
+                    ) {
+                        subscriptionService.unfreezeSubscriptionInTx(staff.staffId, subId)
+                    }
+                }
+            }
+
+            // Lockers
+            route("/lockers") {
+                get {
+                    val zone = call.request.queryParameters["zone"]
+                    call.respond(HttpStatusCode.OK, ItemsResponse(checkInAndLockerService.listLockers(zone)))
+                }
+                requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
+                    post {
+                        val staff = call.requireStaff()
+                        idempotency.executeIdempotent<CreateLockerRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.Created,
+                        ) { req ->
+                            checkInAndLockerService.createLockerInTx(staff.staffId, req)
+                        }
+                    }
+                    patch("/{id}") {
+                        val staff = call.requireStaff()
+                        val lockerId = call.parameters["id"]!!
+                        idempotency.executeIdempotent<UpdateLockerRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.OK,
+                        ) { req ->
+                            checkInAndLockerService.updateLockerInTx(staff.staffId, lockerId, req)
+                        }
+                    }
+                }
+            }
+
+            // Check-Ins
+            route("/check-ins") {
+                get("/active") {
+                    call.respond(HttpStatusCode.OK, ItemsResponse(checkInAndLockerService.listActiveCheckIns()))
+                }
+                post {
+                    val staff = call.requireStaff()
+                    val key = call.request.headers["Idempotency-Key"]?.trim() ?: ""
+                    idempotency.executeIdempotent<CreateCheckInRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.Created,
+                    ) { req ->
+                        checkInAndLockerService.checkInInTx(staff.staffId, key, req)
+                    }
+                }
+                post("/{id}/checkout") {
+                    val staff = call.requireStaff()
+                    val checkInId = call.parameters["id"]!!
+                    idempotency.executeIdempotent<Unit, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.OK,
+                    ) {
+                        checkInAndLockerService.checkOutInTx(staff.staffId, checkInId)
+                    }
+                }
+                requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
+                    post("/{id}/void") {
+                        val staff = call.requireStaff()
+                        val checkInId = call.parameters["id"]!!
+                        idempotency.executeIdempotent<VoidCheckInRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.OK,
+                        ) { req ->
+                            checkInAndLockerService.voidCheckInInTx(staff.staffId, checkInId, req)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

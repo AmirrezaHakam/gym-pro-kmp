@@ -1,0 +1,12 @@
+.gradle/
+build/
+**/build/
+.idea/
+*.db
+*.db-wal
+*.db-shm
+local.properties
+*.iml
+.DS_Store
+captures/
+*.log
