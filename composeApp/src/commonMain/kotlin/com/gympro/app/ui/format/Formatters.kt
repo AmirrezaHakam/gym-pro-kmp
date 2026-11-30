@@ -2,11 +2,15 @@ package com.gympro.app.ui.format
 
 import com.gympro.data.remote.ApiException
 import com.gympro.domain.calendar.JalaliCalendar
+import com.gympro.domain.model.InventoryMovementType
+import com.gympro.domain.model.InvoiceStatus
+import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.SubscriptionStatus
+import com.gympro.domain.model.WalletLedgerEntryType
 import kotlin.math.abs
 
 fun Long.formatWithSeparators(): String {
@@ -65,6 +69,43 @@ fun PaymentChannel.labelFa(): String = when (this) {
     PaymentChannel.BANK_TRANSFER -> "کارت به کارت"
     PaymentChannel.WALLET_DEDUCT -> "کیف پول"
     PaymentChannel.CREDIT_DEBT -> "نسیه / اعتبار"
+}
+
+fun InvoiceStatus.labelFa(): String = when (this) {
+    InvoiceStatus.PAID -> "پرداخت‌شده"
+    InvoiceStatus.VOIDED -> "ابطال‌شده"
+}
+
+fun InvoiceType.labelFa(): String = when (this) {
+    InvoiceType.SUBSCRIPTION -> "فروش اشتراک"
+    InvoiceType.POS -> "فروش بوفه"
+    InvoiceType.MIXED -> "ترکیبی"
+    InvoiceType.WALLET_TOPUP -> "شارژ کیف پول"
+}
+
+fun InventoryMovementType.labelFa(): String = when (this) {
+    InventoryMovementType.PURCHASE_IN -> "ورود خرید"
+    InventoryMovementType.SALE_OUT -> "فروش"
+    InventoryMovementType.VOID_RETURN -> "برگشت ابطال"
+    InventoryMovementType.ADJUSTMENT -> "تعدیل انبار"
+    InventoryMovementType.WASTE -> "ضایعات"
+}
+
+fun WalletLedgerEntryType.labelFa(): String = when (this) {
+    WalletLedgerEntryType.TOPUP -> "شارژ"
+    WalletLedgerEntryType.BONUS -> "اعتبار هدیه"
+    WalletLedgerEntryType.PAYMENT -> "پرداخت خرید"
+    WalletLedgerEntryType.CREDIT_DEBT -> "ثبت نسیه"
+    WalletLedgerEntryType.REFUND -> "برگشت وجه"
+}
+
+fun productCategoryLabelFa(category: String): String = when (category.trim().uppercase()) {
+    "DRINK" -> "نوشیدنی"
+    "SUPPLEMENT" -> "مکمل"
+    "SNACK" -> "میان‌وعده"
+    "ACCESSORY" -> "لوازم ورزشی"
+    "GENERAL" -> "عمومی"
+    else -> category
 }
 
 fun Throwable.toUserMessageFa(): String = when (this) {

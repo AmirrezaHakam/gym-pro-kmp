@@ -235,3 +235,34 @@ object IdempotencyKeysTable : Table("idempotency_keys") {
     val createdAtMs = long("created_at_ms")
     override val primaryKey = PrimaryKey(idempotencyKey)
 }
+
+object ProductsTable : Table("products") {
+    val id = text("id")
+    val sku = text("sku")
+    val name = text("name")
+    val category = text("category")
+    val salePriceToman = long("sale_price_toman")
+    val lastCostToman = long("last_cost_toman")
+    val wacCostToman = long("wac_cost_toman")
+    val stockQty = integer("stock_qty")
+    val minStockAlert = integer("min_stock_alert")
+    val isActive = integer("is_active")
+    val updatedAtMs = long("updated_at_ms")
+    override val primaryKey = PrimaryKey(id)
+}
+
+object InventoryMovementsTable : Table("inventory_movements") {
+    val id = text("id")
+    val productId = text("product_id")
+    val movementType = text("movement_type")
+    val qtyDelta = integer("qty_delta")
+    val unitCostToman = long("unit_cost_toman")
+    val resultingStock = integer("resulting_stock")
+    val resultingWac = long("resulting_wac")
+    val referenceType = text("reference_type")
+    val referenceId = text("reference_id")
+    val note = text("note")
+    val staffId = text("staff_id")
+    val createdAtMs = long("created_at_ms")
+    override val primaryKey = PrimaryKey(id)
+}

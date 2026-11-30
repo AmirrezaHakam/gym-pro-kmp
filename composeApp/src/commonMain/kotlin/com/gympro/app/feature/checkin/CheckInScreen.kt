@@ -1,5 +1,6 @@
 package com.gympro.app.feature.checkin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,6 +77,7 @@ fun CheckInScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val canVoid = RbacPolicy.hasPermission(actorRole, Permission.VOID_CHECKIN)
+    val activeCheckInByMemberId = state.activeCheckIns.associateBy { it.checkIn.memberId }
 
     LaunchedEffect(Unit) {
         viewModel.refreshAll()
@@ -92,6 +95,7 @@ fun CheckInScreen(
             Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 MemberSearchPane(
                     state = state,
+                    activeCheckInByMemberId = activeCheckInByMemberId,
                     onSearchChange = viewModel::onSearchQueryChange,
                     onRefresh = viewModel::refreshAll,
                     onCheckInClick = viewModel::openCheckInDialog,
@@ -151,6 +155,7 @@ fun CheckInScreen(
                     items(state.searchResults, key = { it.member.id }) { summary ->
                         MemberCheckInRow(
                             summary = summary,
+                            activeCheckIn = activeCheckInByMemberId[summary.member.id],
                             onCheckInClick = { viewModel.openCheckInDialog(summary) },
                         )
                     }
@@ -211,6 +216,7 @@ private fun SearchHeader(
 @Composable
 private fun MemberSearchPane(
     state: CheckInUiState,
+    activeCheckInByMemberId: Map<String, ActiveCheckInDto>,
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onCheckInClick: (MemberSummaryDto) -> Unit,
@@ -237,6 +243,7 @@ private fun MemberSearchPane(
                     items(state.searchResults, key = { it.member.id }) { summary ->
                         MemberCheckInRow(
                             summary = summary,
+                            activeCheckIn = activeCheckInByMemberId[summary.member.id],
                             onCheckInClick = { onCheckInClick(summary) },
                         )
                     }
@@ -304,6 +311,7 @@ private fun ActiveCheckInsPane(
 @Composable
 private fun MemberCheckInRow(
     summary: MemberSummaryDto,
+    activeCheckIn: ActiveCheckInDto?,
     onCheckInClick: () -> Unit,
 ) {
     val sub = summary.activeSubscription
@@ -354,14 +362,30 @@ private fun MemberCheckInRow(
             }
 
             Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = onCheckInClick,
-                enabled = summary.member.isActive,
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("ثبت ورود")
+            if (activeCheckIn != null) {
+                val presentLabel = activeCheckIn.lockerNumber?.let { "حاضر در باشگاه • کمد $it" } ?: "حاضر در باشگاه"
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = GymColors.SlateBg,
+                    border = BorderStroke(1.dp, GymColors.SlateFg.copy(alpha = 0.25f)),
+                ) {
+                    Text(
+                        text = presentLabel,
+                        color = GymColors.SlateFg,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onCheckInClick,
+                    enabled = summary.member.isActive,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ثبت ورود")
+                }
             }
         }
     }

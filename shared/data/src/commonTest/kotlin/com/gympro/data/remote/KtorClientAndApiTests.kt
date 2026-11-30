@@ -5,9 +5,17 @@ import com.gympro.data.storage.InMemoryTokenStore
 import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.PaymentSplitDto
+import com.gympro.domain.dto.PosCheckoutItemRequest
+import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.WalletTopUpRequest
+import com.gympro.domain.dto.WalletTopUpResponse
+import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.InvoiceStatus
+import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
@@ -24,6 +32,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -245,5 +254,117 @@ class KtorClientAndApiTests {
         assertEquals("shift-1", second.shift.id)
         assertEquals(2_000_000L, second.liveExpectedCashToman)
         assertEquals(1_500_000L, second.paymentBreakdownToman[PaymentChannel.CASH])
+    }
+
+    @Test
+    fun slice2PosCheckoutPropagatesIdempotencyKeyAndMapsInsufficientStock409() = runTest {
+        val tokenStore = InMemoryTokenStore(
+            TokenSession(
+                accessToken = "token-ok",
+                refreshToken = "refresh-ok",
+                expiresAtMs = 9_999_999L,
+                staff = testStaff,
+                deviceId = "dev-1",
+            )
+        )
+        val configStore = InMemoryAppConfigStore(initialBaseUrl = "http://localhost:8080", deviceId = "dev-1")
+
+        val capturedKeys = mutableListOf<String?>()
+        var posCallCount = 0
+
+        val mockEngine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/pos/checkout" -> {
+                    posCallCount++
+                    capturedKeys += request.headers["Idempotency-Key"]
+                    if (posCallCount == 1) {
+                        respond(
+                            content = """{"error":{"code":"INSUFFICIENT_STOCK","messageFa":"موجودی کالا کافی نیست","details":{"availableStock":"2"}}}""",
+                            status = HttpStatusCode.Conflict,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    } else {
+                        val invoice = Invoice(
+                            id = "inv-1",
+                            invoiceNumber = "INV-000001",
+                            invoiceType = InvoiceType.POS,
+                            memberId = "m-1",
+                            shiftId = "shift-1",
+                            staffId = "staff-1",
+                            subtotalToman = 100_000L,
+                            discountToman = 0L,
+                            totalPayableToman = 100_000L,
+                            totalCogsToman = 60_000L,
+                            status = InvoiceStatus.PAID,
+                            createdAtMs = 5000L,
+                        )
+                        respond(
+                            content = json.encodeToString(invoice),
+                            status = HttpStatusCode.Created,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    }
+                }
+                "/api/v1/members/m-1/wallet-topup" -> {
+                    capturedKeys += request.headers["Idempotency-Key"]
+                    val topUpInvoice = Invoice(
+                        id = "inv-topup",
+                        invoiceNumber = "INV-000002",
+                        invoiceType = InvoiceType.WALLET_TOPUP,
+                        memberId = "m-1",
+                        shiftId = "shift-1",
+                        staffId = "staff-1",
+                        subtotalToman = 200_000L,
+                        discountToman = 0L,
+                        totalPayableToman = 200_000L,
+                        status = InvoiceStatus.PAID,
+                        createdAtMs = 6000L,
+                    )
+                    respond(
+                        content = json.encodeToString(
+                            WalletTopUpResponse(invoice = topUpInvoice, newBalanceToman = 350_000L)
+                        ),
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }
+
+        val client = HttpClientFactory.create(mockEngine, tokenStore, configStore, json)
+        val api = GymProApiClient(client, configStore, json)
+
+        val ex = assertFailsWith<ApiException> {
+            api.posCheckout(
+                request = PosCheckoutRequest(
+                    memberId = "m-1",
+                    items = listOf(PosCheckoutItemRequest("prod-1", 5)),
+                    payments = listOf(PaymentSplitDto(PaymentChannel.CASH, 250_000L)),
+                ),
+                idempotencyKey = "pos-key-1",
+            )
+        }
+        assertEquals(409, ex.httpStatus)
+        assertEquals("INSUFFICIENT_STOCK", ex.code)
+        assertEquals("2", ex.details["availableStock"])
+
+        val invoice = api.posCheckout(
+            request = PosCheckoutRequest(
+                memberId = "m-1",
+                items = listOf(PosCheckoutItemRequest("prod-1", 2)),
+                payments = listOf(PaymentSplitDto(PaymentChannel.CASH, 100_000L)),
+            ),
+            idempotencyKey = "pos-key-2",
+        )
+        assertEquals("INV-000001", invoice.invoiceNumber)
+
+        val topUp = api.topUpWallet(
+            memberId = "m-1",
+            request = WalletTopUpRequest(amountToman = 200_000L, paymentChannel = PaymentChannel.CASH),
+            idempotencyKey = "wallet-key-1",
+        )
+        assertEquals(350_000L, topUp.newBalanceToman)
+        assertEquals(listOf<String?>("pos-key-1", "pos-key-2", "wallet-key-1"), capturedKeys)
     }
 }

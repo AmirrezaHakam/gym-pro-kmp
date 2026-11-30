@@ -1,6 +1,7 @@
 package com.gympro.domain.dto
 
 import com.gympro.domain.model.CheckIn
+import com.gympro.domain.model.InventoryMovementType
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
@@ -12,6 +13,7 @@ import com.gympro.domain.model.Shift
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionFreeze
+import com.gympro.domain.model.WalletLedgerEntry
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -250,4 +252,74 @@ data class CreateLockerRequest(
 @Serializable
 data class UpdateLockerRequest(
     val status: LockerStatus,
+)
+
+// --- Slice 2: Products, Inventory, Wallet & POS ---
+
+@Serializable
+data class CreateProductRequest(
+    val sku: String,
+    val name: String,
+    val category: String,
+    val salePriceToman: Long,
+    val initialStockQty: Int = 0,
+    val initialUnitCostToman: Long = 0L,
+    val minStockAlert: Int = 5,
+)
+
+@Serializable
+data class UpdateProductRequest(
+    val name: String? = null,
+    val category: String? = null,
+    val salePriceToman: Long? = null,
+    val minStockAlert: Int? = null,
+    val isActive: Boolean? = null,
+)
+
+@Serializable
+data class StockInRequest(
+    val qtyAdded: Int,
+    val unitPurchaseCostToman: Long,
+    val note: String = "",
+)
+
+@Serializable
+data class AdjustInventoryRequest(
+    val qtyDelta: Int,
+    val movementType: InventoryMovementType,
+    val note: String,
+)
+
+@Serializable
+data class WalletTopUpRequest(
+    val amountToman: Long,
+    val bonusToman: Long = 0L,
+    val paymentChannel: PaymentChannel = PaymentChannel.CASH,
+    val note: String = "",
+)
+
+@Serializable
+data class WalletTopUpResponse(
+    val invoice: Invoice,
+    val newBalanceToman: Long,
+    val walletEntries: List<WalletLedgerEntry> = emptyList(),
+)
+
+@Serializable
+data class PosCheckoutItemRequest(
+    val productId: String,
+    val qty: Int,
+)
+
+@Serializable
+data class PosCheckoutRequest(
+    val memberId: String? = null,
+    val items: List<PosCheckoutItemRequest>,
+    val discountToman: Long = 0L,
+    val payments: List<PaymentSplitDto>,
+)
+
+@Serializable
+data class VoidInvoiceRequest(
+    val reason: String,
 )

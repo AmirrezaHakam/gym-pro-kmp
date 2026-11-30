@@ -11,11 +11,13 @@ import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.PaymentSplitDto
 import com.gympro.domain.dto.UpdateMemberRequest
+import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
+import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
 import com.gympro.domain.repository.MemberRepository
@@ -54,6 +56,13 @@ data class MembersUiState(
     val freezeTargetSub: Subscription? = null,
     val freezeDaysInput: String = "5",
     val freezeReasonInput: String = "",
+    // Wallet & top-up dialog
+    val walletLedger: List<WalletLedgerEntry> = emptyList(),
+    val showTopUpDialog: Boolean = false,
+    val topUpAmountInput: String = "",
+    val topUpBonusInput: String = "0",
+    val topUpChannel: PaymentChannel = PaymentChannel.CASH,
+    val topUpNoteInput: String = "",
 )
 
 class MembersViewModel(
@@ -87,10 +96,11 @@ class MembersViewModel(
 
     fun selectMember(memberId: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingDetail = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoadingDetail = true, errorMessage = null, walletLedger = emptyList()) }
             memberRepository.getMemberDetail(memberId).fold(
                 onSuccess = { detail ->
                     _uiState.update { it.copy(selectedMemberDetail = detail, isLoadingDetail = false) }
+                    loadWalletLedger(memberId)
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -101,8 +111,22 @@ class MembersViewModel(
         }
     }
 
+    private fun loadWalletLedger(memberId: String) {
+        viewModelScope.launch {
+            memberRepository.getWalletLedger(memberId, page = 1, pageSize = 15).onSuccess { page ->
+                _uiState.update { state ->
+                    if (state.selectedMemberDetail?.member?.id == memberId) {
+                        state.copy(walletLedger = page.items)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
     fun clearSelectedMember() {
-        _uiState.update { it.copy(selectedMemberDetail = null) }
+        _uiState.update { it.copy(selectedMemberDetail = null, walletLedger = emptyList()) }
     }
 
     fun openCreateMemberDialog() {
@@ -405,6 +429,87 @@ class MembersViewModel(
                     }
                     selectMember(sub.memberId)
                     loadMembers()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun openTopUpDialog() {
+        _uiState.update {
+            it.copy(
+                showTopUpDialog = true,
+                topUpAmountInput = "",
+                topUpBonusInput = "0",
+                topUpChannel = PaymentChannel.CASH,
+                topUpNoteInput = "",
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun dismissTopUpDialog() {
+        _uiState.update { it.copy(showTopUpDialog = false) }
+    }
+
+    fun onTopUpAmountChange(value: String) {
+        if (value.all { it.isDigit() }) {
+            _uiState.update { it.copy(topUpAmountInput = value) }
+        }
+    }
+
+    fun onTopUpBonusChange(value: String) {
+        if (value.all { it.isDigit() }) {
+            _uiState.update { it.copy(topUpBonusInput = value) }
+        }
+    }
+
+    fun onTopUpChannelChange(channel: PaymentChannel) {
+        _uiState.update { it.copy(topUpChannel = channel) }
+    }
+
+    fun onTopUpNoteChange(value: String) {
+        _uiState.update { it.copy(topUpNoteInput = value) }
+    }
+
+    fun confirmWalletTopUp(actorRole: StaffRole, onShiftUpdated: () -> Unit = {}) {
+        val state = _uiState.value
+        val member = state.selectedMemberDetail?.member ?: return
+        val amount = state.topUpAmountInput.toLongOrNull()
+        if (amount == null || amount <= 0L) {
+            _uiState.update { it.copy(errorMessage = "مبلغ شارژ باید بیشتر از صفر باشد.") }
+            return
+        }
+        val canBonus = RbacPolicy.hasPermission(actorRole, Permission.APPROVE_CREDIT_OR_BONUS)
+        val bonus = if (canBonus) (state.topUpBonusInput.toLongOrNull() ?: 0L) else 0L
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            memberRepository.topUpWallet(
+                memberId = member.id,
+                request = WalletTopUpRequest(
+                    amountToman = amount,
+                    bonusToman = bonus,
+                    paymentChannel = state.topUpChannel,
+                    note = state.topUpNoteInput.trim(),
+                ),
+                idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+            ).fold(
+                onSuccess = { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            showTopUpDialog = false,
+                            successMessage = "کیف پول ${member.fullName} شارژ شد (فاکتور ${resp.invoice.invoiceNumber}).",
+                        )
+                    }
+                    selectMember(member.id)
+                    loadMembers()
+                    onShiftUpdated()
                 },
                 onFailure = { err ->
                     _uiState.update {

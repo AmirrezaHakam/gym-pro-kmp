@@ -6,6 +6,7 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.LockersTable
 import com.gympro.server.db.MembershipPlansTable
+import com.gympro.server.db.ProductsTable
 import com.gympro.server.db.StaffUsersTable
 import com.gympro.server.security.PasswordHasher
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -78,6 +79,33 @@ object SeedService {
                         it[zone] = "GENERAL"
                         it[status] = LockerStatus.AVAILABLE.name
                         it[currentCheckInId] = null
+                        it[updatedAtMs] = nowMs
+                    }
+                }
+            }
+
+            val hasProducts = ProductsTable.selectAll().limit(1).any()
+            if (!hasProducts) {
+                val samples = listOf(
+                    Triple("DRK-WATER-01", "آب معدنی بزرگ", "DRINK") to Triple(25_000L, 12_000L, 48),
+                    Triple("DRK-ESPR-01", "اسپرسو دوبل", "PROTEIN_SHAKE") to Triple(85_000L, 35_000L, 30),
+                    Triple("SUP-WHEY-01", "شیک پروتئین وی", "PROTEIN_SHAKE") to Triple(180_000L, 95_000L, 20),
+                    Triple("BAR-PROT-01", "پروتئین بار شکلاتی", "SUPPLEMENT") to Triple(140_000L, 85_000L, 15),
+                )
+                samples.forEach { (meta, nums) ->
+                    val (sku, name, cat) = meta
+                    val (salePrice, cost, qty) = nums
+                    ProductsTable.insert {
+                        it[id] = UUID.randomUUID().toString()
+                        it[ProductsTable.sku] = sku
+                        it[ProductsTable.name] = name
+                        it[category] = cat
+                        it[salePriceToman] = salePrice
+                        it[lastCostToman] = cost
+                        it[wacCostToman] = cost
+                        it[stockQty] = qty
+                        it[minStockAlert] = 5
+                        it[isActive] = 1
                         it[updatedAtMs] = nowMs
                     }
                 }

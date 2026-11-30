@@ -6,12 +6,18 @@ import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.model.CheckIn
 import com.gympro.domain.model.CheckInStatus
+import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.InvoiceItem
+import com.gympro.domain.model.InvoiceStatus
+import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
+import com.gympro.domain.model.Payment
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.Product
 import com.gympro.domain.model.Shift
 import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.Subscription
@@ -130,6 +136,42 @@ data class PendingMutationEntity(
     val createdAtMs: Long,
     val retryCount: Int = 0,
     val lastError: String? = null,
+)
+
+@Entity(tableName = "products_cache")
+data class ProductEntity(
+    @PrimaryKey val id: String,
+    val sku: String,
+    val name: String,
+    val category: String,
+    val salePriceToman: Long,
+    val lastCostToman: Long,
+    val wacCostToman: Long,
+    val stockQty: Int,
+    val minStockAlert: Int,
+    val isActive: Boolean,
+    val updatedAtMs: Long,
+)
+
+@Entity(tableName = "invoices_cache")
+data class InvoiceSummaryEntity(
+    @PrimaryKey val id: String,
+    val invoiceNumber: String,
+    val invoiceType: String,
+    val memberId: String?,
+    val shiftId: String,
+    val staffId: String,
+    val subtotalToman: Long,
+    val discountToman: Long,
+    val totalPayableToman: Long,
+    val totalCogsToman: Long,
+    val status: String,
+    val voidReason: String?,
+    val voidedByStaffId: String?,
+    val voidedAtMs: Long?,
+    val createdAtMs: Long,
+    val itemsJson: String,
+    val paymentsJson: String,
 )
 
 fun Member.toEntity(): MemberEntity = MemberEntity(
@@ -333,5 +375,77 @@ fun CurrentShiftEntity.toDomain(json: Json): ShiftDetailDto {
         ),
         liveExpectedCashToman = liveExpectedCashToman,
         paymentBreakdownToman = breakdown,
+    )
+}
+
+fun Product.toEntity(): ProductEntity = ProductEntity(
+    id = id,
+    sku = sku,
+    name = name,
+    category = category,
+    salePriceToman = salePriceToman,
+    lastCostToman = lastCostToman,
+    wacCostToman = wacCostToman,
+    stockQty = stockQty,
+    minStockAlert = minStockAlert,
+    isActive = isActive,
+    updatedAtMs = updatedAtMs,
+)
+
+fun ProductEntity.toDomain(): Product = Product(
+    id = id,
+    sku = sku,
+    name = name,
+    category = category,
+    salePriceToman = salePriceToman,
+    lastCostToman = lastCostToman,
+    wacCostToman = wacCostToman,
+    stockQty = stockQty,
+    minStockAlert = minStockAlert,
+    isActive = isActive,
+    updatedAtMs = updatedAtMs,
+)
+
+fun Invoice.toEntity(json: Json): InvoiceSummaryEntity = InvoiceSummaryEntity(
+    id = id,
+    invoiceNumber = invoiceNumber,
+    invoiceType = invoiceType.name,
+    memberId = memberId,
+    shiftId = shiftId,
+    staffId = staffId,
+    subtotalToman = subtotalToman,
+    discountToman = discountToman,
+    totalPayableToman = totalPayableToman,
+    totalCogsToman = totalCogsToman,
+    status = status.name,
+    voidReason = voidReason,
+    voidedByStaffId = voidedByStaffId,
+    voidedAtMs = voidedAtMs,
+    createdAtMs = createdAtMs,
+    itemsJson = json.encodeToString(items),
+    paymentsJson = json.encodeToString(payments),
+)
+
+fun InvoiceSummaryEntity.toDomain(json: Json): Invoice {
+    val parsedItems = runCatching { json.decodeFromString<List<InvoiceItem>>(itemsJson) }.getOrDefault(emptyList())
+    val parsedPayments = runCatching { json.decodeFromString<List<Payment>>(paymentsJson) }.getOrDefault(emptyList())
+    return Invoice(
+        id = id,
+        invoiceNumber = invoiceNumber,
+        invoiceType = InvoiceType.valueOf(invoiceType),
+        memberId = memberId,
+        shiftId = shiftId,
+        staffId = staffId,
+        subtotalToman = subtotalToman,
+        discountToman = discountToman,
+        totalPayableToman = totalPayableToman,
+        totalCogsToman = totalCogsToman,
+        status = InvoiceStatus.valueOf(status),
+        voidReason = voidReason,
+        voidedByStaffId = voidedByStaffId,
+        voidedAtMs = voidedAtMs,
+        createdAtMs = createdAtMs,
+        items = parsedItems,
+        payments = parsedPayments,
     )
 }

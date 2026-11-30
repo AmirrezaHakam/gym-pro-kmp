@@ -9,12 +9,14 @@ import com.gympro.data.remote.clearCachedBearerTokens
 import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
@@ -25,28 +27,38 @@ import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
 import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PinSwitchRequest
+import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.RefreshTokenRequest
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.dto.UpdateProductRequest
 import com.gympro.domain.dto.VoidCheckInRequest
+import com.gympro.domain.dto.VoidInvoiceRequest
+import com.gympro.domain.dto.WalletTopUpRequest
+import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
 import com.gympro.domain.model.SubscriptionStatus
+import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
+import com.gympro.domain.repository.ProductRepository
 import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import io.ktor.client.HttpClient
@@ -303,6 +315,26 @@ class MemberRepositoryImpl(
         db.subscriptionDao().upsertAll(updated.subscriptions.map { it.toEntity() })
         updated
     }
+
+    override suspend fun topUpWallet(
+        memberId: String,
+        request: WalletTopUpRequest,
+        idempotencyKey: String,
+    ): Result<WalletTopUpResponse> = executeOnline(sessionManager) {
+        val resp = api.topUpWallet(memberId, request, idempotencyKey)
+        db.memberDao().getById(memberId)?.let { cached ->
+            db.memberDao().upsert(cached.copy(walletBalanceToman = resp.newBalanceToman))
+        }
+        resp
+    }
+
+    override suspend fun getWalletLedger(
+        memberId: String,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<WalletLedgerEntry>> = executeOnline(sessionManager) {
+        api.getWalletLedger(memberId, page, pageSize)
+    }
 }
 
 class SubscriptionRepositoryImpl(
@@ -492,16 +524,189 @@ class CheckInRepositoryImpl(
     }
 }
 
-class PosRepositoryStubImpl : PosRepository {
-    override suspend fun listProducts(category: String?, activeOnly: Boolean): Result<List<Product>> =
-        Result.success(emptyList())
+class ProductRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val sessionManager: SessionManager,
+) : ProductRepository {
+
+    override suspend fun listProducts(
+        query: String,
+        category: String?,
+        lowStockOnly: Boolean,
+        activeOnly: Boolean,
+    ): Result<List<Product>> {
+        return try {
+            val remote = api.listProducts(query, category, lowStockOnly, activeOnly)
+            sessionManager.markOnline()
+            if (query.isBlank() && category.isNullOrBlank() && !lowStockOnly && !activeOnly) {
+                db.productDao().clearAll()
+            }
+            db.productDao().upsertAll(remote.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                Result.success(
+                    db.productDao().list(
+                        query = query.trim(),
+                        category = category?.trim()?.takeIf { it.isNotEmpty() },
+                        lowStockOnly = lowStockOnly,
+                        activeOnly = activeOnly,
+                    ).map { it.toDomain() }
+                )
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun createProduct(
+        request: CreateProductRequest,
+        idempotencyKey: String,
+    ): Result<Product> = executeOnline(sessionManager) {
+        val created = api.createProduct(request, idempotencyKey)
+        db.productDao().upsert(created.toEntity())
+        created
+    }
+
+    override suspend fun updateProduct(
+        productId: String,
+        request: UpdateProductRequest,
+        idempotencyKey: String,
+    ): Result<Product> = executeOnline(sessionManager) {
+        val updated = api.updateProduct(productId, request, idempotencyKey)
+        db.productDao().upsert(updated.toEntity())
+        updated
+    }
+
+    override suspend fun stockIn(
+        productId: String,
+        request: StockInRequest,
+        idempotencyKey: String,
+    ): Result<Product> = executeOnline(sessionManager) {
+        val updated = api.stockIn(productId, request, idempotencyKey)
+        db.productDao().upsert(updated.toEntity())
+        updated
+    }
+
+    override suspend fun adjustInventory(
+        productId: String,
+        request: AdjustInventoryRequest,
+        idempotencyKey: String,
+    ): Result<Product> = executeOnline(sessionManager) {
+        val updated = api.adjustInventory(productId, request, idempotencyKey)
+        db.productDao().upsert(updated.toEntity())
+        updated
+    }
+
+    override suspend fun listMovements(
+        productId: String?,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<InventoryMovement>> = executeOnline(sessionManager) {
+        api.listMovements(productId, page, pageSize)
+    }
+}
+
+class PosRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val json: Json,
+    private val sessionManager: SessionManager,
+) : PosRepository {
+
+    override suspend fun checkout(
+        request: PosCheckoutRequest,
+        idempotencyKey: String,
+    ): Result<Invoice> = executeOnline(sessionManager) {
+        val invoice = api.posCheckout(request, idempotencyKey)
+        db.invoiceDao().upsert(invoice.toEntity(json))
+        invoice
+    }
 
     override suspend fun listInvoices(
         shiftId: String?,
+        memberId: String?,
+        status: InvoiceStatus?,
         page: Int,
         pageSize: Int,
-    ): Result<PagedResponse<Invoice>> =
-        Result.success(PagedResponse(emptyList(), page, pageSize, 0L))
+    ): Result<PagedResponse<Invoice>> {
+        return try {
+            val remote = api.listInvoices(shiftId, memberId, status, page, pageSize)
+            sessionManager.markOnline()
+            db.invoiceDao().upsertAll(remote.items.map { it.toEntity(json) })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val safePage = page.coerceAtLeast(1)
+                val safeSize = pageSize.coerceIn(1, 100)
+                val offset = (safePage - 1) * safeSize
+                val cached = db.invoiceDao().list(
+                    shiftId = shiftId?.takeIf { it.isNotBlank() },
+                    memberId = memberId?.takeIf { it.isNotBlank() },
+                    status = status?.name,
+                    limit = safeSize,
+                    offset = offset,
+                ).map { it.toDomain(json) }
+                val total = db.invoiceDao().count(
+                    shiftId = shiftId?.takeIf { it.isNotBlank() },
+                    memberId = memberId?.takeIf { it.isNotBlank() },
+                    status = status?.name,
+                )
+                Result.success(
+                    PagedResponse(
+                        items = cached,
+                        page = safePage,
+                        pageSize = safeSize,
+                        totalCount = total,
+                    )
+                )
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun getInvoiceDetail(invoiceId: String): Result<Invoice> {
+        return try {
+            val remote = api.getInvoiceDetail(invoiceId)
+            sessionManager.markOnline()
+            db.invoiceDao().upsert(remote.toEntity(json))
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val cached = db.invoiceDao().getById(invoiceId)?.toDomain(json)
+                if (cached != null) Result.success(cached) else Result.failure(ex)
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun voidInvoice(
+        invoiceId: String,
+        reason: String,
+        idempotencyKey: String,
+    ): Result<Invoice> = executeOnline(sessionManager) {
+        val voided = api.voidInvoice(invoiceId, VoidInvoiceRequest(reason), idempotencyKey)
+        db.invoiceDao().upsert(voided.toEntity(json))
+        voided
+    }
 }
 
 class AuditRepositoryStubImpl : AuditRepository {

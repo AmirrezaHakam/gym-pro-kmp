@@ -7,12 +7,19 @@ import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.model.CheckIn
 import com.gympro.domain.model.CheckInStatus
+import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.InvoiceItem
+import com.gympro.domain.model.InvoiceItemType
+import com.gympro.domain.model.InvoiceStatus
+import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
+import com.gympro.domain.model.Payment
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.Product
 import com.gympro.domain.model.Shift
 import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.Subscription
@@ -158,6 +165,71 @@ class RoomCacheRoundTripTest {
             assertEquals(listOf(pending), db.pendingMutationDao().listAll())
             db.pendingMutationDao().deleteByKey("pending-1")
             assertEquals(0, db.pendingMutationDao().listAll().size)
+
+            val product = Product(
+                id = "prod-1",
+                sku = "SUP-WHEY-01",
+                name = "پروتئین وی ۱ کیلویی",
+                category = "SUPPLEMENT",
+                salePriceToman = 2_400_000L,
+                lastCostToman = 1_800_000L,
+                wacCostToman = 1_750_000L,
+                stockQty = 12,
+                minStockAlert = 3,
+                isActive = true,
+                updatedAtMs = 3000L,
+            )
+            db.productDao().upsert(product.toEntity())
+            assertEquals(
+                listOf(product),
+                db.productDao().list(query = "وی", category = null, lowStockOnly = false, activeOnly = true).map { it.toDomain() },
+            )
+
+            val invoice = Invoice(
+                id = "inv-1",
+                invoiceNumber = "INV-000010",
+                invoiceType = InvoiceType.POS,
+                memberId = "m-1",
+                shiftId = "shift-1",
+                staffId = "staff-1",
+                subtotalToman = 2_400_000L,
+                discountToman = 100_000L,
+                totalPayableToman = 2_300_000L,
+                totalCogsToman = 1_750_000L,
+                status = InvoiceStatus.PAID,
+                createdAtMs = 3500L,
+                items = listOf(
+                    InvoiceItem(
+                        id = "item-1",
+                        invoiceId = "inv-1",
+                        itemType = InvoiceItemType.PRODUCT,
+                        referenceId = "prod-1",
+                        description = "پروتئین وی ۱ کیلویی",
+                        qty = 1,
+                        unitPriceToman = 2_400_000L,
+                        unitCostWacToman = 1_750_000L,
+                        lineTotalToman = 2_400_000L,
+                    )
+                ),
+                payments = listOf(
+                    Payment(
+                        id = "pay-1",
+                        invoiceId = "inv-1",
+                        channel = PaymentChannel.POS_CARD,
+                        amountToman = 2_300_000L,
+                        isReversal = false,
+                        createdAtMs = 3500L,
+                    )
+                ),
+            )
+            db.invoiceDao().upsert(invoice.toEntity(json))
+            val loadedInvoice = db.invoiceDao().getById("inv-1")?.toDomain(json)
+            assertNotNull(loadedInvoice)
+            assertEquals(invoice, loadedInvoice)
+            assertEquals(
+                1L,
+                db.invoiceDao().count(shiftId = "shift-1", memberId = null, status = InvoiceStatus.PAID.name),
+            )
         } finally {
             db.close()
             tempDir.deleteRecursively()

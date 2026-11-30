@@ -7,15 +7,19 @@ import com.gympro.server.db.DatabaseFactory
 import com.gympro.server.db.DatabaseHandle
 import com.gympro.server.plugins.AppException
 import com.gympro.server.routes.registerSlice1Routes
+import com.gympro.server.routes.registerSlice2Routes
 import com.gympro.server.security.JwtService
 import com.gympro.server.security.PinRateLimiter
 import com.gympro.server.service.AuthService
 import com.gympro.server.service.CheckInAndLockerService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.MemberAndPlanService
+import com.gympro.server.service.PosAndInvoiceService
+import com.gympro.server.service.ProductAndInventoryService
 import com.gympro.server.service.SeedService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
+import com.gympro.server.service.WalletService
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -66,6 +70,9 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     val memberAndPlanService = MemberAndPlanService(dbHandle.database)
     val subscriptionService = SubscriptionService()
     val checkInAndLockerService = CheckInAndLockerService(dbHandle.database)
+    val productAndInventoryService = ProductAndInventoryService(dbHandle.database)
+    val walletService = WalletService(dbHandle.database)
+    val posAndInvoiceService = PosAndInvoiceService(dbHandle.database)
 
     install(ContentNegotiation) {
         json(jsonSerializer)
@@ -145,6 +152,12 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             memberAndPlanService = memberAndPlanService,
             subscriptionService = subscriptionService,
             checkInAndLockerService = checkInAndLockerService,
+        )
+        registerSlice2Routes(
+            idempotency = idempotencyService,
+            productAndInventoryService = productAndInventoryService,
+            walletService = walletService,
+            posAndInvoiceService = posAndInvoiceService,
         )
     }
 

@@ -7,7 +7,8 @@ import com.gympro.data.repository.AuthRepositoryImpl
 import com.gympro.data.repository.CheckInRepositoryImpl
 import com.gympro.data.repository.LockerAdminRepository
 import com.gympro.data.repository.MemberRepositoryImpl
-import com.gympro.data.repository.PosRepositoryStubImpl
+import com.gympro.data.repository.PosRepositoryImpl
+import com.gympro.data.repository.ProductRepositoryImpl
 import com.gympro.data.repository.SessionManager
 import com.gympro.data.repository.ShiftRepositoryImpl
 import com.gympro.data.repository.StaffAdminRepository
@@ -21,6 +22,7 @@ import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
+import com.gympro.domain.repository.ProductRepository
 import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import kotlinx.serialization.json.Json
@@ -94,7 +96,21 @@ fun dataModule(): Module = module {
         )
     } binds arrayOf(CheckInRepository::class, LockerAdminRepository::class)
 
-    single<PosRepository> { PosRepositoryStubImpl() }
+    single<ProductRepository> {
+        ProductRepositoryImpl(
+            api = get(),
+            db = get(),
+            sessionManager = get(),
+        )
+    }
+    single<PosRepository> {
+        PosRepositoryImpl(
+            api = get(),
+            db = get(),
+            json = get(),
+            sessionManager = get(),
+        )
+    }
     single<AuditRepository> { AuditRepositoryStubImpl() }
 
     single<ReceiptPrinter> { NoOpReceiptPrinter() }

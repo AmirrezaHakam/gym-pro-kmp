@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardMembership
@@ -67,6 +68,7 @@ import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionStatus
+import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
 
@@ -103,12 +105,14 @@ fun MembersScreen(
                 )
                 MemberDetailPane(
                     detail = state.selectedMemberDetail,
+                    walletLedger = state.walletLedger,
                     isLoading = state.isLoadingDetail,
                     isSaving = state.isSaving,
                     showBack = false,
                     onBack = viewModel::clearSelectedMember,
                     onEditMember = { viewModel.openEditMemberDialog(it) },
                     onSellSubscription = viewModel::openSellSubscriptionDialog,
+                    onTopUpWallet = viewModel::openTopUpDialog,
                     onFreezeSub = viewModel::openFreezeDialog,
                     onUnfreezeSub = viewModel::unfreezeSubscription,
                     modifier = Modifier.weight(0.58f).fillMaxHeight(),
@@ -127,12 +131,14 @@ fun MembersScreen(
             } else {
                 MemberDetailPane(
                     detail = detail,
+                    walletLedger = state.walletLedger,
                     isLoading = state.isLoadingDetail,
                     isSaving = state.isSaving,
                     showBack = true,
                     onBack = viewModel::clearSelectedMember,
                     onEditMember = { viewModel.openEditMemberDialog(it) },
                     onSellSubscription = viewModel::openSellSubscriptionDialog,
+                    onTopUpWallet = viewModel::openTopUpDialog,
                     onFreezeSub = viewModel::openFreezeDialog,
                     onUnfreezeSub = viewModel::unfreezeSubscription,
                     modifier = Modifier.fillMaxSize(),
@@ -159,6 +165,19 @@ fun MembersScreen(
             onSelectChannel = viewModel::onSelectPaymentChannel,
             onDiscountChange = viewModel::onDiscountChange,
             onConfirm = { viewModel.confirmSellSubscription(onShiftRefreshNeeded) },
+        )
+    }
+
+    if (state.showTopUpDialog) {
+        WalletTopUpDialog(
+            state = state,
+            canAddBonus = canManageCredit,
+            onDismiss = viewModel::dismissTopUpDialog,
+            onAmountChange = viewModel::onTopUpAmountChange,
+            onBonusChange = viewModel::onTopUpBonusChange,
+            onChannelChange = viewModel::onTopUpChannelChange,
+            onNoteChange = viewModel::onTopUpNoteChange,
+            onConfirm = { viewModel.confirmWalletTopUp(actorRole, onShiftRefreshNeeded) },
         )
     }
 
@@ -276,12 +295,14 @@ private fun MemberDirectoryItem(
 @Composable
 private fun MemberDetailPane(
     detail: MemberDetailDto?,
+    walletLedger: List<WalletLedgerEntry>,
     isLoading: Boolean,
     isSaving: Boolean,
     showBack: Boolean,
     onBack: () -> Unit,
     onEditMember: (com.gympro.domain.model.Member) -> Unit,
     onSellSubscription: () -> Unit,
+    onTopUpWallet: () -> Unit,
     onFreezeSub: (Subscription) -> Unit,
     onUnfreezeSub: (Subscription) -> Unit,
     modifier: Modifier = Modifier,
@@ -308,7 +329,7 @@ private fun MemberDetailPane(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             if (showBack) {
                                 IconButton(onClick = onBack) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
@@ -337,19 +358,87 @@ private fun MemberDetailPane(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StatusBadge(
-                            text = "کیف پول: ${member.walletBalanceToman.formatToman()}",
-                            backgroundColor = if (member.walletBalanceToman < 0L) GymColors.RedBg else GymColors.SlateBg,
-                            contentColor = if (member.walletBalanceToman < 0L) GymColors.RedFg else GymColors.SlateFg,
-                        )
-                        StatusBadge(
-                            text = "سقف اعتبار: ${member.creditDebtLimitToman.formatToman()}",
-                            backgroundColor = GymColors.SlateBg,
-                            contentColor = GymColors.SlateFg,
-                        )
-                        if (!member.isActive) {
-                            StatusBadge("غیرفعال", GymColors.RedBg, GymColors.RedFg)
+                    // Wallet & Credit Card
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (member.walletBalanceToman < 0L) {
+                                                "بدهی نسیه: ${(-member.walletBalanceToman).formatToman()}"
+                                            } else {
+                                                "موجودی کیف پول: ${member.walletBalanceToman.formatToman()}"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (member.walletBalanceToman < 0L) GymColors.RedFg else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            "سقف اعتبار نسیه: ${member.creditDebtLimitToman.formatToman()}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!member.isActive) {
+                                        StatusBadge("غیرفعال", GymColors.RedBg, GymColors.RedFg)
+                                    }
+                                    Button(
+                                        onClick = onTopUpWallet,
+                                        enabled = member.isActive && !isSaving,
+                                        shape = RoundedCornerShape(8.dp),
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("شارژ کیف پول")
+                                    }
+                                }
+                            }
+
+                            if (walletLedger.isNotEmpty()) {
+                                HorizontalDivider()
+                                Text("گردش اخیر کیف پول", style = MaterialTheme.typography.labelMedium)
+                                walletLedger.take(5).forEach { entry ->
+                                    val sign = if (entry.signedAmountToman >= 0L) "+" else ""
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${entry.entryType.labelFa()} • ${entry.createdAtMs.formatJalaliDateTime()}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = "$sign${entry.signedAmountToman.formatToman()}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (entry.signedAmountToman >= 0L) GymColors.EmeraldFg else GymColors.RedFg,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -664,6 +753,82 @@ private fun FreezeSubscriptionDialog(
         confirmButton = {
             Button(onClick = onConfirm, enabled = !isSaving) {
                 Text("تایید فریز")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("انصراف") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WalletTopUpDialog(
+    state: MembersUiState,
+    canAddBonus: Boolean,
+    onDismiss: () -> Unit,
+    onAmountChange: (String) -> Unit,
+    onBonusChange: (String) -> Unit,
+    onChannelChange: (PaymentChannel) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val memberName = state.selectedMemberDetail?.member?.fullName.orEmpty()
+    val allowedChannels = listOf(PaymentChannel.CASH, PaymentChannel.POS_CARD, PaymentChannel.BANK_TRANSFER)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("شارژ کیف پول $memberName") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = state.topUpAmountInput,
+                    onValueChange = onAmountChange,
+                    label = { Text("مبلغ شارژ (تومان)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (canAddBonus) {
+                    OutlinedTextField(
+                        value = state.topUpBonusInput,
+                        onValueChange = onBonusChange,
+                        label = { Text("اعتبار هدیه / بونوس (تومان)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text("روش دریافت وجه:", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    allowedChannels.forEach { ch ->
+                        FilterChip(
+                            selected = state.topUpChannel == ch,
+                            onClick = { onChannelChange(ch) },
+                            label = { Text(ch.labelFa()) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = state.topUpNoteInput,
+                    onValueChange = onNoteChange,
+                    label = { Text("توضیحات (اختیاری)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !state.isSaving && (state.topUpAmountInput.toLongOrNull() ?: 0L) > 0L,
+            ) {
+                Text("تایید شارژ و ثبت فاکتور")
             }
         },
         dismissButton = {

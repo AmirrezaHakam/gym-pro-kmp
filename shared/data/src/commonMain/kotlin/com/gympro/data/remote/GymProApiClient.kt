@@ -2,6 +2,7 @@ package com.gympro.data.remote
 
 import com.gympro.data.storage.AppConfigStore
 import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.ApiErrorResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.CheckInResultDto
@@ -9,6 +10,7 @@ import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
@@ -20,18 +22,29 @@ import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
 import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PinSwitchRequest
+import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.RefreshTokenRequest
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.dto.UpdateProductRequest
 import com.gympro.domain.dto.VoidCheckInRequest
+import com.gympro.domain.dto.VoidInvoiceRequest
+import com.gympro.domain.dto.WalletTopUpRequest
+import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.InventoryMovement
+import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.MembershipPlan
+import com.gympro.domain.model.Product
+import com.gympro.domain.model.WalletLedgerEntry
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -335,6 +348,167 @@ class GymProApiClient(
     ): CheckInResultDto =
         executeJson {
             httpClient.post("${baseUrl()}/api/v1/check-ins/$checkInId/void") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    // --- Member Wallet ---
+
+    suspend fun topUpWallet(
+        memberId: String,
+        request: WalletTopUpRequest,
+        idempotencyKey: String? = null,
+    ): WalletTopUpResponse =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/members/$memberId/wallet-topup") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun getWalletLedger(
+        memberId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PagedResponse<WalletLedgerEntry> =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/members/$memberId/wallet-ledger") {
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+            }
+        }
+
+    // --- Products & WAC Inventory ---
+
+    suspend fun listProducts(
+        query: String = "",
+        category: String? = null,
+        lowStockOnly: Boolean = false,
+        activeOnly: Boolean = true,
+    ): List<Product> =
+        executeJson<ItemsResponse<Product>> {
+            httpClient.get("${baseUrl()}/api/v1/products") {
+                if (query.isNotBlank()) parameter("q", query)
+                category?.takeIf { it.isNotBlank() }?.let { parameter("category", it) }
+                if (lowStockOnly) parameter("lowStockOnly", true)
+                parameter("activeOnly", activeOnly)
+            }
+        }.items
+
+    suspend fun createProduct(
+        request: CreateProductRequest,
+        idempotencyKey: String? = null,
+    ): Product =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/products") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun updateProduct(
+        productId: String,
+        request: UpdateProductRequest,
+        idempotencyKey: String? = null,
+    ): Product =
+        executeJson {
+            httpClient.patch("${baseUrl()}/api/v1/products/$productId") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun stockIn(
+        productId: String,
+        request: StockInRequest,
+        idempotencyKey: String? = null,
+    ): Product =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/products/$productId/stock-in") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun adjustInventory(
+        productId: String,
+        request: AdjustInventoryRequest,
+        idempotencyKey: String? = null,
+    ): Product =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/products/$productId/adjust") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun listMovements(
+        productId: String? = null,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PagedResponse<InventoryMovement> =
+        executeJson {
+            val url = if (!productId.isNullOrBlank()) {
+                "${baseUrl()}/api/v1/products/$productId/movements"
+            } else {
+                "${baseUrl()}/api/v1/inventory-movements"
+            }
+            httpClient.get(url) {
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+            }
+        }
+
+    // --- POS & Invoices ---
+
+    suspend fun posCheckout(
+        request: PosCheckoutRequest,
+        idempotencyKey: String? = null,
+    ): Invoice =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/pos/checkout") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun listInvoices(
+        shiftId: String? = null,
+        memberId: String? = null,
+        status: InvoiceStatus? = null,
+        page: Int = 1,
+        pageSize: Int = 25,
+    ): PagedResponse<Invoice> =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/invoices") {
+                shiftId?.takeIf { it.isNotBlank() }?.let { parameter("shiftId", it) }
+                memberId?.takeIf { it.isNotBlank() }?.let { parameter("memberId", it) }
+                status?.let { parameter("status", it.name) }
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+            }
+        }
+
+    suspend fun getInvoiceDetail(invoiceId: String): Invoice =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/invoices/$invoiceId")
+        }
+
+    suspend fun voidInvoice(
+        invoiceId: String,
+        request: VoidInvoiceRequest,
+        idempotencyKey: String? = null,
+    ): Invoice =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/invoices/$invoiceId/void") {
                 contentType(ContentType.Application.Json)
                 idempotencyKey?.let { header("Idempotency-Key", it) }
                 setBody(request)

@@ -9,12 +9,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -22,9 +27,10 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Pin
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -55,12 +61,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.feature.checkin.CheckInScreen
 import com.gympro.app.feature.checkin.CheckInViewModel
 import com.gympro.app.feature.members.MembersScreen
 import com.gympro.app.feature.members.MembersViewModel
+import com.gympro.app.feature.pos.PosScreen
+import com.gympro.app.feature.pos.PosViewModel
 import com.gympro.app.feature.settings.SettingsScreen
 import com.gympro.app.feature.settings.SettingsViewModel
 import com.gympro.app.ui.components.InlineMessageBanner
@@ -77,6 +86,7 @@ import org.koin.compose.viewmodel.koinViewModel
 enum class MainDestination(val labelFa: String, val icon: ImageVector) {
     CHECK_IN("پذیرش و کمد", Icons.Default.HowToReg),
     MEMBERS("اعضا و اشتراک", Icons.Default.Groups),
+    POS("بوفه و مکمل", Icons.Default.PointOfSale),
     SETTINGS("تنظیمات", Icons.Default.Settings),
 }
 
@@ -90,6 +100,7 @@ fun MainShell(
 
     val checkInViewModel: CheckInViewModel = koinViewModel()
     val membersViewModel: MembersViewModel = koinViewModel()
+    val posViewModel: PosViewModel = koinViewModel()
     val settingsViewModel: SettingsViewModel = koinViewModel()
 
     var selectedDestination by rememberSaveable { mutableStateOf(MainDestination.CHECK_IN) }
@@ -100,6 +111,7 @@ fun MainShell(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = maxWidth >= 840.dp
+        val isCompactHeader = maxWidth < 600.dp
 
         if (isExpanded) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -107,6 +119,7 @@ fun MainShell(
                     staff = staff,
                     state = shellState,
                     isExpanded = true,
+                    isCompactHeader = false,
                     onRefreshShift = shellViewModel::refreshShift,
                     onOpenShift = shellViewModel::openOpenShiftDialog,
                     onPinSwitch = shellViewModel::openPinSwitchDialog,
@@ -143,6 +156,7 @@ fun MainShell(
                             expanded = true,
                             checkInViewModel = checkInViewModel,
                             membersViewModel = membersViewModel,
+                            posViewModel = posViewModel,
                             settingsViewModel = settingsViewModel,
                             onShiftRefreshNeeded = shellViewModel::refreshShift,
                         )
@@ -157,6 +171,7 @@ fun MainShell(
                             staff = staff,
                             state = shellState,
                             isExpanded = false,
+                            isCompactHeader = isCompactHeader,
                             onRefreshShift = shellViewModel::refreshShift,
                             onOpenShift = shellViewModel::openOpenShiftDialog,
                             onPinSwitch = shellViewModel::openPinSwitchDialog,
@@ -191,6 +206,7 @@ fun MainShell(
                         expanded = false,
                         checkInViewModel = checkInViewModel,
                         membersViewModel = membersViewModel,
+                        posViewModel = posViewModel,
                         settingsViewModel = settingsViewModel,
                         onShiftRefreshNeeded = shellViewModel::refreshShift,
                     )
@@ -227,6 +243,7 @@ private fun DestinationContent(
     expanded: Boolean,
     checkInViewModel: CheckInViewModel,
     membersViewModel: MembersViewModel,
+    posViewModel: PosViewModel,
     settingsViewModel: SettingsViewModel,
     onShiftRefreshNeeded: () -> Unit,
 ) {
@@ -243,6 +260,12 @@ private fun DestinationContent(
             expanded = expanded,
             onShiftRefreshNeeded = onShiftRefreshNeeded,
         )
+        MainDestination.POS -> PosScreen(
+            viewModel = posViewModel,
+            actorRole = staff.role,
+            expanded = expanded,
+            onShiftRefreshNeeded = onShiftRefreshNeeded,
+        )
         MainDestination.SETTINGS -> SettingsScreen(
             viewModel = settingsViewModel,
             actorRole = staff.role,
@@ -250,86 +273,176 @@ private fun DestinationContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PersistentOperatorShiftBar(
     staff: StaffSummaryDto,
     state: AppShellUiState,
     isExpanded: Boolean,
+    isCompactHeader: Boolean,
     onRefreshShift: () -> Unit,
     onOpenShift: () -> Unit,
     onPinSwitch: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val canPinSwitch = RbacPolicy.hasPermission(staff.role, Permission.PIN_QUICK_SWITCH)
+    val shift = state.currentShift
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+        val headerModifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+
+        if (isCompactHeader) {
+            Column(
+                modifier = headerModifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column {
-                    Text(staff.fullName, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        staff.role.labelFa(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = staff.fullName,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = staff.role.labelFa(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (canPinSwitch) {
+                            IconButton(onClick = onPinSwitch) {
+                                Icon(
+                                    Icons.Default.SwitchAccount,
+                                    contentDescription = "تغییر سریع اپراتور با پین",
+                                )
+                            }
+                        }
+                        IconButton(onClick = onRefreshShift) {
+                            Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی شیفت")
+                        }
+                        IconButton(onClick = onLogout) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "خروج از حساب",
+                                tint = GymColors.RedFg,
+                            )
+                        }
+                    }
                 }
 
-                val shift = state.currentShift
                 if (shift != null) {
-                    StatusBadge(
-                        text = if (isExpanded) {
-                            "شیفت باز: ${shift.shift.title} • صندوق: ${shift.liveExpectedCashToman.formatToman()}"
-                        } else {
-                            "شیفت باز • ${shift.liveExpectedCashToman.formatToman()}"
-                        },
-                        backgroundColor = GymColors.EmeraldBg,
-                        contentColor = GymColors.EmeraldFg,
-                    )
+                    Surface(
+                        color = GymColors.EmeraldBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "شیفت باز • ${shift.liveExpectedCashToman.formatToman()}",
+                            color = GymColors.EmeraldFg,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
                 } else {
                     Button(
                         onClick = onOpenShift,
                         shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text("باز کردن شیفت")
                     }
                 }
             }
-
+        } else {
             Row(
+                modifier = headerModifier,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (canPinSwitch) {
-                    OutlinedButton(
-                        onClick = onPinSwitch,
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isExpanded) "تغییر اپراتور (PIN)" else "PIN")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column {
+                        Text(staff.fullName, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            staff.role.labelFa(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    if (shift != null) {
+                        StatusBadge(
+                            text = if (isExpanded) {
+                                "شیفت باز: ${shift.shift.title} • صندوق: ${shift.liveExpectedCashToman.formatToman()}"
+                            } else {
+                                "شیفت باز • ${shift.liveExpectedCashToman.formatToman()}"
+                            },
+                            backgroundColor = GymColors.EmeraldBg,
+                            contentColor = GymColors.EmeraldFg,
+                        )
+                    } else {
+                        Button(
+                            onClick = onOpenShift,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("باز کردن شیفت")
+                        }
                     }
                 }
-                IconButton(onClick = onRefreshShift) {
-                    Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی شیفت")
-                }
-                IconButton(onClick = onLogout) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = "خروج از حساب",
-                        tint = GymColors.RedFg,
-                    )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canPinSwitch) {
+                        OutlinedButton(
+                            onClick = onPinSwitch,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.SwitchAccount,
+                                contentDescription = "تغییر سریع اپراتور با پین",
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isExpanded) "تغییر اپراتور (PIN)" else "تغییر اپراتور")
+                        }
+                    }
+                    IconButton(onClick = onRefreshShift) {
+                        Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی شیفت")
+                    }
+                    IconButton(onClick = onLogout) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "خروج از حساب",
+                            tint = GymColors.RedFg,
+                        )
+                    }
                 }
             }
         }

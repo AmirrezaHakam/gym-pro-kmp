@@ -1,11 +1,13 @@
 package com.gympro.domain.repository
 
 import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
 import com.gympro.domain.dto.FreezeSubscriptionRequest
@@ -13,18 +15,26 @@ import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
 import com.gympro.domain.dto.PagedResponse
+import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.dto.UpdateProductRequest
+import com.gympro.domain.dto.WalletTopUpRequest
+import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
+import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
+import com.gympro.domain.model.WalletLedgerEntry
 
 interface AuthRepository {
     suspend fun login(identifier: String, password: String, deviceId: String, deviceName: String): Result<AuthResponse>
@@ -38,6 +48,8 @@ interface MemberRepository {
     suspend fun getMemberDetail(memberId: String): Result<MemberDetailDto>
     suspend fun createMember(request: CreateMemberRequest, idempotencyKey: String): Result<MemberDetailDto>
     suspend fun updateMember(memberId: String, request: UpdateMemberRequest, idempotencyKey: String): Result<MemberDetailDto>
+    suspend fun topUpWallet(memberId: String, request: WalletTopUpRequest, idempotencyKey: String): Result<WalletTopUpResponse>
+    suspend fun getWalletLedger(memberId: String, page: Int = 1, pageSize: Int = 30): Result<PagedResponse<WalletLedgerEntry>>
 }
 
 interface SubscriptionRepository {
@@ -57,9 +69,31 @@ interface CheckInRepository {
     suspend fun listLockers(zone: String? = null): Result<List<Locker>>
 }
 
+interface ProductRepository {
+    suspend fun listProducts(
+        query: String = "",
+        category: String? = null,
+        lowStockOnly: Boolean = false,
+        activeOnly: Boolean = true,
+    ): Result<List<Product>>
+    suspend fun createProduct(request: CreateProductRequest, idempotencyKey: String): Result<Product>
+    suspend fun updateProduct(productId: String, request: UpdateProductRequest, idempotencyKey: String): Result<Product>
+    suspend fun stockIn(productId: String, request: StockInRequest, idempotencyKey: String): Result<Product>
+    suspend fun adjustInventory(productId: String, request: AdjustInventoryRequest, idempotencyKey: String): Result<Product>
+    suspend fun listMovements(productId: String? = null, page: Int = 1, pageSize: Int = 30): Result<PagedResponse<InventoryMovement>>
+}
+
 interface PosRepository {
-    suspend fun listProducts(category: String? = null, activeOnly: Boolean = true): Result<List<Product>>
-    suspend fun listInvoices(shiftId: String? = null, page: Int = 1, pageSize: Int = 25): Result<PagedResponse<Invoice>>
+    suspend fun checkout(request: PosCheckoutRequest, idempotencyKey: String): Result<Invoice>
+    suspend fun listInvoices(
+        shiftId: String? = null,
+        memberId: String? = null,
+        status: InvoiceStatus? = null,
+        page: Int = 1,
+        pageSize: Int = 25,
+    ): Result<PagedResponse<Invoice>>
+    suspend fun getInvoiceDetail(invoiceId: String): Result<Invoice>
+    suspend fun voidInvoice(invoiceId: String, reason: String, idempotencyKey: String): Result<Invoice>
 }
 
 interface ShiftRepository {

@@ -118,3 +118,79 @@ interface PendingMutationDao {
     @Query("DELETE FROM pending_mutations WHERE idempotencyKey = :key")
     suspend fun deleteByKey(key: String)
 }
+
+@Dao
+interface ProductDao {
+    @Query(
+        """
+        SELECT * FROM products_cache
+        WHERE (:activeOnly = 0 OR isActive = 1)
+          AND (:category IS NULL OR :category = '' OR UPPER(category) = UPPER(:category))
+          AND (:lowStockOnly = 0 OR stockQty <= minStockAlert)
+          AND (:query = '' OR name LIKE '%' || :query || '%' OR sku LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%')
+        ORDER BY name ASC
+        """
+    )
+    suspend fun list(
+        query: String,
+        category: String?,
+        lowStockOnly: Boolean,
+        activeOnly: Boolean,
+    ): List<ProductEntity>
+
+    @Query("SELECT * FROM products_cache WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ProductEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ProductEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ProductEntity)
+
+    @Query("DELETE FROM products_cache")
+    suspend fun clearAll()
+}
+
+@Dao
+interface InvoiceDao {
+    @Query(
+        """
+        SELECT * FROM invoices_cache
+        WHERE (:shiftId IS NULL OR :shiftId = '' OR shiftId = :shiftId)
+          AND (:memberId IS NULL OR :memberId = '' OR memberId = :memberId)
+          AND (:status IS NULL OR :status = '' OR status = :status)
+        ORDER BY createdAtMs DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun list(
+        shiftId: String?,
+        memberId: String?,
+        status: String?,
+        limit: Int,
+        offset: Int,
+    ): List<InvoiceSummaryEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM invoices_cache
+        WHERE (:shiftId IS NULL OR :shiftId = '' OR shiftId = :shiftId)
+          AND (:memberId IS NULL OR :memberId = '' OR memberId = :memberId)
+          AND (:status IS NULL OR :status = '' OR status = :status)
+        """
+    )
+    suspend fun count(
+        shiftId: String?,
+        memberId: String?,
+        status: String?,
+    ): Long
+
+    @Query("SELECT * FROM invoices_cache WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): InvoiceSummaryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<InvoiceSummaryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: InvoiceSummaryEntity)
+}
