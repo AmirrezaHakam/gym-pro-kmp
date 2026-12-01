@@ -15,6 +15,12 @@ kotlin {
     jvmToolchain(17)
 }
 
+ktor {
+    fatJar {
+        archiveFileName.set("gympro-server-all.jar")
+    }
+}
+
 dependencies {
     implementation(projects.shared.domain)
     implementation(libs.kotlinx.coroutines.core)

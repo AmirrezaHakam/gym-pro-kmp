@@ -17,6 +17,7 @@ import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
 import com.gympro.domain.dto.VoidCheckInRequest
 import com.gympro.domain.model.StaffRole
+import com.gympro.server.db.DatabaseHandle
 import com.gympro.server.plugins.requireRoles
 import com.gympro.server.plugins.requireStaff
 import com.gympro.server.service.AuthService
@@ -36,8 +37,11 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 fun Route.registerSlice1Routes(
+    dbHandle: DatabaseHandle,
     idempotency: IdempotencyService,
     authService: AuthService,
     shiftService: ShiftService,
@@ -46,7 +50,27 @@ fun Route.registerSlice1Routes(
     checkInAndLockerService: CheckInAndLockerService,
 ) {
     get("/health") {
-        call.respondText("""{"status":"ok"}""", ContentType.Application.Json, HttpStatusCode.OK)
+        val dbOk = withContext(Dispatchers.IO) {
+            runCatching {
+                dbHandle.dataSource.connection.use { conn ->
+                    conn.createStatement().use { stmt ->
+                        stmt.executeQuery("SELECT 1").use { rs ->
+                            rs.next() && rs.getInt(1) == 1
+                        }
+                    }
+                }
+            }.getOrDefault(false)
+        }
+
+        if (dbOk) {
+            call.respondText("""{"status":"ok","db":"ok"}""", ContentType.Application.Json, HttpStatusCode.OK)
+        } else {
+            call.respondText(
+                """{"status":"degraded","db":"error"}""",
+                ContentType.Application.Json,
+                HttpStatusCode.ServiceUnavailable,
+            )
+        }
     }
 
     route("/api/v1") {

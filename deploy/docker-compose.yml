@@ -1,0 +1,44 @@
+services:
+  gympro-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        JAR_FILE: server/build/libs/gympro-server-all.jar
+    container_name: gympro-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      GYM_ENV: production
+      GYM_PORT: 8080
+      GYM_DB_URL: jdbc:sqlite:/data/gym-pro.db
+      GYM_BACKUP_DIR: /data/backups
+    volumes:
+      - gympro_data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: gympro-caddy
+    restart: unless-stopped
+    depends_on:
+      gympro-server:
+        condition: service_healthy
+    environment:
+      GYM_DOMAIN: ${GYM_DOMAIN:-localhost}
+      GYM_UPSTREAM: gympro-server:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../composeApp/build/dist/wasmJs/productionExecutable:/srv/gympro-web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  gympro_data:
+  caddy_data:
+  caddy_config:

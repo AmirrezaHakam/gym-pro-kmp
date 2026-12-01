@@ -1,0 +1,25 @@
+[Unit]
+Description=GymPro KMP Backend Server (Ktor + SQLite WAL)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gympro
+Group=gympro
+WorkingDirectory=/var/lib/gympro
+EnvironmentFile=/opt/gympro/.env
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -jar /opt/gympro/gympro-server-all.jar
+Restart=always
+RestartSec=5
+SuccessExitStatus=143
+
+# Basic systemd hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/gympro
+
+[Install]
+WantedBy=multi-user.target

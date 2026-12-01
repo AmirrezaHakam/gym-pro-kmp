@@ -58,6 +58,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
+import java.net.URI
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
@@ -69,6 +70,8 @@ fun main() {
 }
 
 fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHandle {
+    config.validateForStartup()
+
     val jsonSerializer = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -140,7 +143,21 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
         allowHeader("Idempotency-Key")
-        anyHost()
+        if (config.isProduction()) {
+            config.corsAllowedOrigins.forEach { rawOrigin ->
+                if (rawOrigin.contains("://")) {
+                    val uri = URI(rawOrigin)
+                    val hostWithPort = if (uri.port != -1) "${uri.host}:${uri.port}" else uri.host
+                    if (!hostWithPort.isNullOrBlank() && !uri.scheme.isNullOrBlank()) {
+                        allowHost(hostWithPort, schemes = listOf(uri.scheme))
+                    }
+                } else {
+                    allowHost(rawOrigin, schemes = listOf("https"))
+                }
+            }
+        } else {
+            anyHost()
+        }
     }
 
     install(StatusPages) {
@@ -200,6 +217,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
 
     routing {
         registerSlice1Routes(
+            dbHandle = dbHandle,
             idempotency = idempotencyService,
             authService = authService,
             shiftService = shiftService,

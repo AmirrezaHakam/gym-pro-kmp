@@ -1,0 +1,125 @@
+package com.gympro.server
+
+import com.gympro.server.config.ServerConfig
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.testApplication
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ServerConfigTest {
+
+    private fun tempProdConfig(
+        jwtSecret: String = "prod-secret-key-with-at-least-32-characters-12345",
+        seedEnabled: Boolean = true,
+        seedOwnerPassword: String = "StrongProdPass!99",
+        corsAllowedOrigins: List<String> = listOf("https://gym.example.com"),
+    ): ServerConfig {
+        val tempDir = Files.createTempDirectory("gym-pro-prod-cfg-")
+        val dbFile = tempDir.resolve("prod-test.db").toAbsolutePath()
+        return ServerConfig(
+            env = "production",
+            dbUrl = "jdbc:sqlite:$dbFile",
+            jwtSecret = jwtSecret,
+            seedEnabled = seedEnabled,
+            seedOwnerPassword = seedOwnerPassword,
+            backupDir = tempDir.resolve("backups").toFile().absolutePath,
+            enableBackupScheduler = false,
+            corsAllowedOrigins = corsAllowedOrigins,
+        )
+    }
+
+    @Test
+    fun `validateForStartup passes in development mode with default credentials`() {
+        val devConfig = ServerConfig(env = "development")
+        devConfig.validateForStartup()
+    }
+
+    @Test
+    fun `validateForStartup rejects default or short jwtSecret in production mode`() {
+        val defaultSecretConfig = ServerConfig(
+            env = "production",
+            jwtSecret = ServerConfig.DEV_DEFAULT_JWT_SECRET,
+            seedOwnerPassword = "StrongProdPass!99",
+        )
+        val ex1 = assertFailsWith<IllegalStateException> {
+            defaultSecretConfig.validateForStartup()
+        }
+        assertTrue(ex1.message?.contains("GYM_JWT_SECRET") == true)
+
+        val shortSecretConfig = ServerConfig(
+            env = "PRODUCTION",
+            jwtSecret = "too-short-secret",
+            seedOwnerPassword = "StrongProdPass!99",
+        )
+        val ex2 = assertFailsWith<IllegalStateException> {
+            shortSecretConfig.validateForStartup()
+        }
+        assertTrue(ex2.message?.contains("GYM_JWT_SECRET") == true)
+    }
+
+    @Test
+    fun `validateForStartup rejects default seedOwnerPassword when seedEnabled in production`() {
+        val weakSeedConfig = ServerConfig(
+            env = "production",
+            jwtSecret = "a-very-strong-production-secret-key-32chars!",
+            seedEnabled = true,
+            seedOwnerPassword = ServerConfig.DEV_DEFAULT_SEED_OWNER_PASSWORD,
+        )
+        val ex = assertFailsWith<IllegalStateException> {
+            weakSeedConfig.validateForStartup()
+        }
+        assertTrue(ex.message?.contains("GYM_SEED_OWNER_PASSWORD") == true)
+
+        // When seedEnabled is false, default seedOwnerPassword is ignored
+        val noSeedConfig = weakSeedConfig.copy(seedEnabled = false)
+        noSeedConfig.validateForStartup()
+    }
+
+    @Test
+    fun `validateForStartup passes in production with strong secret and custom password`() {
+        val validProd = tempProdConfig()
+        validProd.validateForStartup()
+    }
+
+    @Test
+    fun `health endpoint checks sqlite connectivity and production cors enforces allowed origins`() =
+        testApplication {
+            var dbHandleRef: com.gympro.server.db.DatabaseHandle? = null
+            application {
+                dbHandleRef = gymProModule(
+                    tempProdConfig(corsAllowedOrigins = listOf("https://gym.example.com"))
+                )
+            }
+
+            // Allowed origin receives CORS header
+            val allowedResp = client.get("/health") {
+                header(HttpHeaders.Origin, "https://gym.example.com")
+            }
+            assertEquals(HttpStatusCode.OK, allowedResp.status)
+            assertEquals("""{"status":"ok","db":"ok"}""", allowedResp.bodyAsText())
+            assertEquals(
+                "https://gym.example.com",
+                allowedResp.headers[HttpHeaders.AccessControlAllowOrigin],
+            )
+
+            // Disallowed origin does not receive Access-Control-Allow-Origin
+            val disallowedResp = client.get("/health") {
+                header(HttpHeaders.Origin, "https://evil.example.net")
+            }
+            assertNull(disallowedResp.headers[HttpHeaders.AccessControlAllowOrigin])
+
+            // When DB datasource is closed, /health returns 503 degraded
+            dbHandleRef?.close()
+            val degradedResp = client.get("/health")
+            assertEquals(HttpStatusCode.ServiceUnavailable, degradedResp.status)
+            assertEquals("""{"status":"degraded","db":"error"}""", degradedResp.bodyAsText())
+        }
+}
