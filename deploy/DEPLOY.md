@@ -117,3 +117,41 @@ sudo chmod 640 /var/lib/gympro/gym-pro.db
 sudo systemctl start gympro-server
 curl -fsS http://127.0.0.1:8080/health
 ```
+
+---
+
+## 5. Client Release Builds
+
+### 5.1 Android Release APK (`:composeApp:assembleRelease`)
+1. Generate a local release keystore (kept outside git):
+   ```powershell
+   keytool -genkeypair -v -keystore release-keystore.jks -alias gympro-release -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Copy `keystore.properties.example` to `keystore.properties` (gitignored) and fill in `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`.
+3. Build the release APK:
+   ```powershell
+   .\gradlew.bat :composeApp:assembleRelease --console=plain
+   ```
+   - With `keystore.properties` present: `composeApp/build/outputs/apk/release/composeApp-release.apk`
+   - Without `keystore.properties` (CI / unsigned verification): `composeApp/build/outputs/apk/release/composeApp-release-unsigned.apk`
+
+### 5.2 Windows Desktop Distribution (`jpackage`)
+- **Portable app directory** (requires JDK 17/21 only, no WiX needed):
+  ```powershell
+  .\gradlew.bat :composeApp:createDistributable --console=plain
+  ```
+  Output: `composeApp/build/compose/binaries/main/app/GymProAdmin/GymProAdmin.exe`
+
+- **Windows `.msi` installer** (requires WiX Toolset installed on Windows):
+  ```powershell
+  .\gradlew.bat :composeApp:packageMsi --console=plain
+  ```
+  Output: `composeApp/build/compose/binaries/main/msi/GymProAdmin-1.0.0.msi`
+
+### 5.3 Web (`wasmJs`) Production Bundle Upload
+```powershell
+.\gradlew.bat :composeApp:wasmJsBrowserDistribution --console=plain
+scp -r composeApp/build/dist/wasmJs/productionExecutable/* user@vps:/tmp/gympro-web/
+# On the VPS:
+sudo rm -rf /srv/gympro-web/* && sudo mv /tmp/gympro-web/* /srv/gympro-web/
+```

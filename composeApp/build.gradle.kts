@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -95,6 +96,25 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val hasReleaseKeystore = keystorePropertiesFile.isFile
+    val keystoreProperties = Properties().apply {
+        if (hasReleaseKeystore) {
+            keystorePropertiesFile.inputStream().use(::load)
+        }
+    }
+
+    if (hasReleaseKeystore) {
+        signingConfigs {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -102,6 +122,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     compileOptions {
@@ -117,6 +140,23 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "GymProAdmin"
             packageVersion = "1.0.0"
+            vendor = "GymPro"
+            description = "مدیریت باشگاه بدنسازی (GymPro Admin)"
+            modules(
+                "java.instrument",
+                "java.logging",
+                "java.naming",
+                "java.sql",
+                "jdk.crypto.ec",
+                "jdk.unsupported",
+            )
+            windows {
+                menuGroup = "GymPro"
+                shortcut = true
+                perUserInstall = true
+                dirChooser = true
+                upgradeUuid = "8f4b2c7e-6d3a-4b1e-9c5f-2a8e4d7c1b90"
+            }
         }
     }
 }

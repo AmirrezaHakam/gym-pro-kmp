@@ -6,6 +6,9 @@ build/
 *.db-wal
 *.db-shm
 local.properties
+keystore.properties
+*.jks
+*.keystore
 *.iml
 .DS_Store
 captures/
