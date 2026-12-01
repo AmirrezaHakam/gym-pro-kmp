@@ -52,6 +52,15 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.swing)
             }
         }
+        val desktopTest by getting {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+                implementation(libs.kotlinx.serialization.json)
+                implementation(libs.ktor.client.cio)
+                implementation(libs.room.runtime)
+                implementation(libs.sqlite.bundled)
+            }
+        }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
@@ -97,5 +106,17 @@ compose.desktop {
             packageName = "GymProAdmin"
             packageVersion = "1.0.0"
         }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    listOf("gympro.e2e.url", "gympro.e2e.backupDir").forEach { prop ->
+        System.getProperty(prop)?.takeIf { it.isNotBlank() }?.let { value ->
+            systemProperty(prop, value)
+        }
+    }
+    testLogging {
+        events("passed", "skipped", "failed")
+        showStandardStreams = true
     }
 }

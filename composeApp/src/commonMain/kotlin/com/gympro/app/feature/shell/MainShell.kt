@@ -1,5 +1,6 @@
 package com.gympro.app.feature.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -146,7 +147,11 @@ fun MainShell(
         val isCompactHeader = maxWidth < 600.dp
 
         if (isExpanded) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
                 PersistentOperatorShiftBar(
                     staff = staff,
                     state = shellState,
@@ -165,7 +170,7 @@ fun MainShell(
                         InlineMessageBanner(message = msg, isError = false, onDismiss = shellViewModel::clearBanner)
                     }
                 }
-                HorizontalDivider()
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
                 Row(modifier = Modifier.fillMaxSize()) {
                     NavigationRail(
@@ -182,8 +187,13 @@ fun MainShell(
                             )
                         }
                     }
-                    VerticalDivider()
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.background),
+                    ) {
                         DestinationContent(
                             destination = selectedDestination,
                             staff = staff,
@@ -202,6 +212,7 @@ fun MainShell(
             }
         } else {
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
                     Column {
                         PersistentOperatorShiftBar(
@@ -222,25 +233,28 @@ fun MainShell(
                                 InlineMessageBanner(message = msg, isError = false, onDismiss = shellViewModel::clearBanner)
                             }
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 },
                 bottomBar = {
-                    NavigationBar {
-                        compactBottomDestinations.forEach { dest ->
-                            NavigationBarItem(
-                                selected = selectedDestination == dest,
-                                onClick = { selectedDestination = dest },
-                                icon = { Icon(dest.icon, contentDescription = dest.labelFa) },
-                                label = {
-                                    Text(
-                                        text = dest.labelFa,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
+                    Column {
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            compactBottomDestinations.forEach { dest ->
+                                NavigationBarItem(
+                                    selected = selectedDestination == dest,
+                                    onClick = { selectedDestination = dest },
+                                    icon = { Icon(dest.icon, contentDescription = dest.labelFa) },
+                                    label = {
+                                        Text(
+                                            text = dest.labelFa,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 },

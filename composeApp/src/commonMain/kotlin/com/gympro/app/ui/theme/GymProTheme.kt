@@ -23,10 +23,11 @@ object GymColors {
     val SecondaryContainer = Color(0xFFE2E8F0)
     val OnSecondaryContainer = Color(0xFF0F172A)
 
-    val Background = Color(0xFFF8FAFC)
+    val Background = Color(0xFFF4F6F9)
     val Surface = Color(0xFFFFFFFF)
     val SurfaceVariant = Color(0xFFF1F5F9)
     val Outline = Color(0xFFCBD5E1)
+    val OutlineVariant = Color(0xFFD8E0EA)
 
     val EmeraldBg = Color(0xFFD1FAE5)
     val EmeraldFg = Color(0xFF065F46)
@@ -53,7 +54,10 @@ private val GymLightColorScheme = lightColorScheme(
     onSurface = Color(0xFF0F172A),
     surfaceVariant = GymColors.SurfaceVariant,
     onSurfaceVariant = Color(0xFF475569),
+    surfaceContainerLow = GymColors.Background,
+    surfaceContainerLowest = GymColors.Surface,
     outline = GymColors.Outline,
+    outlineVariant = GymColors.OutlineVariant,
     error = GymColors.RedFg,
     errorContainer = GymColors.RedBg,
     onErrorContainer = GymColors.RedFg,

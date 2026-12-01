@@ -97,7 +97,7 @@ class LiveMetricsSocketClient(
     fun extractAlertMessage(payloadJson: String): String? =
         runCatching {
             val obj = json.decodeFromString<JsonObject>(payloadJson)
-            obj["message"]?.jsonPrimitive?.content
+            (obj["messageFa"] ?: obj["message"])?.jsonPrimitive?.content
         }.getOrNull()
 
     companion object {
