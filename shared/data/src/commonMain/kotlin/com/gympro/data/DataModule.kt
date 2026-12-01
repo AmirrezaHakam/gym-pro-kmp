@@ -73,8 +73,7 @@ fun dataModule(): Module = module {
     single<ShiftRepository> {
         ShiftRepositoryImpl(
             api = get(),
-            db = get(),
-            json = get(),
+            cache = get(),
             sessionManager = get(),
         )
     }
@@ -82,7 +81,7 @@ fun dataModule(): Module = module {
     single<MemberRepository> {
         MemberRepositoryImpl(
             api = get(),
-            db = get(),
+            cache = get(),
             sessionManager = get(),
         )
     }
@@ -90,7 +89,7 @@ fun dataModule(): Module = module {
     single<SubscriptionRepository> {
         SubscriptionRepositoryImpl(
             api = get(),
-            db = get(),
+            cache = get(),
             sessionManager = get(),
         )
     }
@@ -98,7 +97,7 @@ fun dataModule(): Module = module {
     single {
         CheckInRepositoryImpl(
             api = get(),
-            db = get(),
+            cache = get(),
             sessionManager = get(),
         )
     } binds arrayOf(CheckInRepository::class, LockerAdminRepository::class)
@@ -106,15 +105,14 @@ fun dataModule(): Module = module {
     single<ProductRepository> {
         ProductRepositoryImpl(
             api = get(),
-            db = get(),
+            cache = get(),
             sessionManager = get(),
         )
     }
     single<PosRepository> {
         PosRepositoryImpl(
             api = get(),
-            db = get(),
-            json = get(),
+            cache = get(),
             sessionManager = get(),
         )
     }
@@ -129,15 +127,14 @@ fun dataModule(): Module = module {
     single<ExpenseRepository> {
         ExpenseRepositoryImpl(
             api = get(),
-            db = get(),
+            cache = get(),
             sessionManager = get(),
         )
     }
     single<DashboardRepository> {
         DashboardRepositoryImpl(
             api = get(),
-            db = get(),
-            json = get(),
+            cache = get(),
             sessionManager = get(),
             socketClient = get(),
         )

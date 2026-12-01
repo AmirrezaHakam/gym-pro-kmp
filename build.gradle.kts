@@ -10,3 +10,18 @@ plugins {
     alias(libs.plugins.room) apply false
     alias(libs.plugins.ktor) apply false
 }
+
+val kotlinVersion = libs.versions.kotlin.get()
+
+subprojects {
+    configurations.configureEach {
+        if (name.contains("wasm", ignoreCase = true)) {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) {
+                    useVersion(kotlinVersion)
+                    because("Align kotlin-stdlib with locked Kotlin compiler version $kotlinVersion for wasmJs")
+                }
+            }
+        }
+    }
+}

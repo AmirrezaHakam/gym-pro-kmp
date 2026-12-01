@@ -93,15 +93,15 @@ object IdempotencyKeyGenerator {
             hex[i * 2 + 1] = digits[v and 0x0F]
         }
         return buildString(36) {
-            append(hex, 0, 8)
+            appendRange(hex, 0, 8)
             append('-')
-            append(hex, 8, 4)
+            appendRange(hex, 8, 12)
             append('-')
-            append(hex, 12, 4)
+            appendRange(hex, 12, 16)
             append('-')
-            append(hex, 16, 4)
+            appendRange(hex, 16, 20)
             append('-')
-            append(hex, 20, 12)
+            appendRange(hex, 20, 32)
         }
     }
 }

@@ -32,6 +32,7 @@ import io.ktor.http.auth.HttpAuthHeader
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopped
+import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -48,7 +49,10 @@ import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
 import io.ktor.server.websocket.timeout
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -90,19 +94,24 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     val dashboardService = DashboardService(dbHandle.database, shiftService)
     val backupService = BackupService(dbHandle, config.backupDir)
 
-    val backupJob = if (config.enableBackupScheduler) {
-        launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(24.hours)
-                runCatching { backupService.createOnlineBackup(staffId = null) }
+    val backupScope = if (config.enableBackupScheduler) {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).apply {
+            launch {
+                while (isActive) {
+                    delay(24.hours)
+                    runCatching { backupService.createOnlineBackup(staffId = null) }
+                }
             }
         }
     } else {
         null
     }
 
+    monitor.subscribe(ApplicationStopping) {
+        backupScope?.cancel()
+    }
     monitor.subscribe(ApplicationStopped) {
-        backupJob?.cancel()
+        backupScope?.cancel()
         dbHandle.close()
     }
 

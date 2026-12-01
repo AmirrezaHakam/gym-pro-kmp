@@ -8,6 +8,8 @@ import android.util.Base64
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.gympro.data.local.GymCacheDatabase
+import com.gympro.data.local.GymLocalCache
+import com.gympro.data.local.RoomGymLocalCache
 import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.data.storage.TokenSession
@@ -165,4 +167,5 @@ actual fun platformDataModule(): Module = module {
     single<AppConfigStore> { AndroidAppConfigStore(get()) }
     single<HttpClientEngine> { CIO.create() }
     single<GymCacheDatabase> { buildAndroidCacheDatabase(get()) }
+    single<GymLocalCache> { RoomGymLocalCache(get(), get()) }
 }

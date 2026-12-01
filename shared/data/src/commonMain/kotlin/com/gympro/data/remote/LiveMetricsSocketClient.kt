@@ -6,8 +6,7 @@ import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
+import io.ktor.http.encodeURLParameter
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -55,14 +54,12 @@ class LiveMetricsSocketClient(
                 SocketConnectionState.RECONNECTING
             }
 
-            val wsUrl = buildLiveWebSocketUrl(appConfigStore.getServerBaseUrl())
+            val wsUrl = buildLiveWebSocketUrl(
+                serverBaseUrl = appConfigStore.getServerBaseUrl(),
+                accessToken = session.accessToken,
+            )
             try {
-                httpClient.webSocket(
-                    urlString = wsUrl,
-                    request = {
-                        header(HttpHeaders.Authorization, "Bearer ${session.accessToken}")
-                    },
-                ) {
+                httpClient.webSocket(urlString = wsUrl) {
                     _connectionState.value = SocketConnectionState.CONNECTED
                     backoffMs = 1_000L
                     for (frame in incoming) {
@@ -101,7 +98,7 @@ class LiveMetricsSocketClient(
         }.getOrNull()
 
     companion object {
-        fun buildLiveWebSocketUrl(serverBaseUrl: String): String {
+        fun buildLiveWebSocketUrl(serverBaseUrl: String, accessToken: String? = null): String {
             val trimmed = serverBaseUrl.trim().trimEnd('/')
             val wsBase = when {
                 trimmed.startsWith("https://", ignoreCase = true) -> "wss://${trimmed.substring(8)}"
@@ -110,7 +107,10 @@ class LiveMetricsSocketClient(
                     trimmed.startsWith("ws://", ignoreCase = true) -> trimmed
                 else -> "ws://$trimmed"
             }
-            return "$wsBase/ws/v1/live"
+            val tokenQuery = accessToken?.takeIf { it.isNotBlank() }?.let {
+                "?token=${it.encodeURLParameter()}"
+            } ?: ""
+            return "$wsBase/ws/v1/live$tokenQuery"
         }
     }
 }

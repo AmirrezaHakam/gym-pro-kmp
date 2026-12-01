@@ -10,6 +10,7 @@ import com.gympro.app.feature.dashboard.DashboardViewModel
 import com.gympro.app.feature.settings.SettingsViewModel
 import com.gympro.app.feature.shift.ShiftViewModel
 import com.gympro.data.local.GymCacheDatabase
+import com.gympro.data.local.RoomGymLocalCache
 import com.gympro.data.remote.GymProApiClient
 import com.gympro.data.remote.HttpClientFactory
 import com.gympro.data.remote.LiveMetricsSocketClient
@@ -80,6 +81,7 @@ private class ClientStack(
         .setQueryCoroutineContext(Dispatchers.IO)
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
+    val cache = RoomGymLocalCache(db, json)
 
     val httpClient: HttpClient = HttpClientFactory.create(
         engine = CIO.create(),
@@ -94,14 +96,14 @@ private class ClientStack(
     val socketClient = LiveMetricsSocketClient(httpClient, appConfigStore, tokenStore, json)
 
     val authRepo = AuthRepositoryImpl(apiClient, httpClient, sessionManager, appConfigStore)
-    val shiftRepo = ShiftRepositoryImpl(apiClient, db, json, sessionManager)
-    val memberRepo = MemberRepositoryImpl(apiClient, db, sessionManager)
-    val subRepo = SubscriptionRepositoryImpl(apiClient, db, sessionManager)
-    val checkInRepo = CheckInRepositoryImpl(apiClient, db, sessionManager)
-    val productRepo = com.gympro.data.repository.ProductRepositoryImpl(apiClient, db, sessionManager)
-    val posRepo = PosRepositoryImpl(apiClient, db, json, sessionManager)
-    val expenseRepo = ExpenseRepositoryImpl(apiClient, db, sessionManager)
-    val dashboardRepo = DashboardRepositoryImpl(apiClient, db, json, sessionManager, socketClient)
+    val shiftRepo = ShiftRepositoryImpl(apiClient, cache, sessionManager)
+    val memberRepo = MemberRepositoryImpl(apiClient, cache, sessionManager)
+    val subRepo = SubscriptionRepositoryImpl(apiClient, cache, sessionManager)
+    val checkInRepo = CheckInRepositoryImpl(apiClient, cache, sessionManager)
+    val productRepo = com.gympro.data.repository.ProductRepositoryImpl(apiClient, cache, sessionManager)
+    val posRepo = PosRepositoryImpl(apiClient, cache, sessionManager)
+    val expenseRepo = ExpenseRepositoryImpl(apiClient, cache, sessionManager)
+    val dashboardRepo = DashboardRepositoryImpl(apiClient, cache, sessionManager, socketClient)
     val auditRepo = AuditRepositoryImpl(apiClient, sessionManager)
     val adminRepo = AdminRepositoryImpl(apiClient, sessionManager)
 

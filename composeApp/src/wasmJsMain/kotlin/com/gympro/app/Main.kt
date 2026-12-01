@@ -1,18 +1,23 @@
 package com.gympro.app
 
-import androidx.compose.ui.window.ComposeUIViewController
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.window.ComposeViewport
 import com.gympro.app.di.appModule
 import com.gympro.data.dataModule
 import com.gympro.data.platformDataModule
+import kotlinx.browser.document
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
-import platform.UIKit.UIViewController
 
-fun MainViewController(): UIViewController {
+@OptIn(ExperimentalComposeUiApi::class)
+fun main() {
     if (GlobalContext.getOrNull() == null) {
         startKoin {
             modules(platformDataModule(), dataModule(), appModule())
         }
     }
-    return ComposeUIViewController { App() }
+    val body = document.body ?: return
+    ComposeViewport(body) {
+        App()
+    }
 }
