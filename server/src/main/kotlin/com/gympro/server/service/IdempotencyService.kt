@@ -125,6 +125,121 @@ class IdempotencyService(
             statusCode to responseBody
         }
     }
+
+    suspend inline fun <reified Req, reified Res> executeIdempotentOutsideTx(
+        call: ApplicationCall,
+        staffId: String,
+        successStatus: HttpStatusCode = HttpStatusCode.OK,
+        crossinline block: suspend (Req) -> Res,
+    ) {
+        val key = call.request.headers["Idempotency-Key"]?.trim()
+        if (key.isNullOrEmpty()) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "IDEMPOTENCY_KEY_REQUIRED",
+                messageFa = "هدر Idempotency-Key برای این عملیات الزامی است.",
+            )
+        }
+
+        val rawBody = call.receiveText()
+        val endpoint = "${call.request.httpMethod.value} ${call.request.path()}"
+        val requestHash = TokenHashUtil.sha256Hex("$endpoint|$rawBody")
+
+        val decodedRequest: Req = try {
+            val trimmed = rawBody.trim()
+            if ((trimmed.isEmpty() || trimmed == "{}") && Req::class == Unit::class) {
+                @Suppress("UNCHECKED_CAST")
+                Unit as Req
+            } else {
+                json.decodeFromString(rawBody)
+            }
+        } catch (ex: Exception) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "INVALID_REQUEST_BODY",
+                messageFa = "فرمت داده‌های ارسالی نامعتبر است.",
+            )
+        }
+
+        val existingPair = findExistingIdempotentResponse(key = key, requestHash = requestHash)
+        if (existingPair != null) {
+            call.respondText(
+                text = existingPair.second,
+                contentType = ContentType.Application.Json,
+                status = HttpStatusCode.fromValue(existingPair.first),
+            )
+            return
+        }
+
+        val result = block(decodedRequest)
+        val responseBody = json.encodeToString(result)
+        val statusCode = successStatus.value
+        storeIdempotentResponse(
+            key = key,
+            staffId = staffId,
+            endpoint = endpoint,
+            requestHash = requestHash,
+            statusCode = statusCode,
+            responseBody = responseBody,
+        )
+
+        call.respondText(
+            text = responseBody,
+            contentType = ContentType.Application.Json,
+            status = successStatus,
+        )
+    }
+
+    @PublishedApi
+    internal fun findExistingIdempotentResponse(key: String, requestHash: String): Pair<Int, String>? {
+        return transaction(database) {
+            val existing = IdempotencyKeysTable
+                .selectAll()
+                .where { IdempotencyKeysTable.idempotencyKey eq key }
+                .limit(1)
+                .firstOrNull()
+                ?: return@transaction null
+            val storedHash = existing[IdempotencyKeysTable.requestHash]
+            if (storedHash != requestHash) {
+                throw AppException(
+                    status = HttpStatusCode.UnprocessableEntity,
+                    code = "IDEMPOTENCY_KEY_REUSED",
+                    messageFa = "کلید یکتای درخواست قبلاً با محتوای متفاوتی استفاده شده است.",
+                )
+            }
+            existing[IdempotencyKeysTable.responseStatus] to existing[IdempotencyKeysTable.responseBody]
+        }
+    }
+
+    @PublishedApi
+    internal fun storeIdempotentResponse(
+        key: String,
+        staffId: String,
+        endpoint: String,
+        requestHash: String,
+        statusCode: Int,
+        responseBody: String,
+    ) {
+        val nowMs = System.currentTimeMillis()
+        transaction(database) {
+            val stillMissing = IdempotencyKeysTable
+                .selectAll()
+                .where { IdempotencyKeysTable.idempotencyKey eq key }
+                .limit(1)
+                .firstOrNull() == null
+            if (stillMissing) {
+                IdempotencyKeysTable.insert {
+                    it[idempotencyKey] = key
+                    it[IdempotencyKeysTable.staffId] = staffId
+                    it[IdempotencyKeysTable.endpoint] = endpoint
+                    it[IdempotencyKeysTable.requestHash] = requestHash
+                    it[responseStatus] = statusCode
+                    it[IdempotencyKeysTable.responseBody] = responseBody
+                    it[createdAtMs] = nowMs
+                }
+            }
+        }
+    }
 }
 
 fun HttpMethod.isMutating(): Boolean =

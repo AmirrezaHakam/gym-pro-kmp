@@ -266,3 +266,15 @@ object InventoryMovementsTable : Table("inventory_movements") {
     val createdAtMs = long("created_at_ms")
     override val primaryKey = PrimaryKey(id)
 }
+
+object ExpensesTable : Table("expenses") {
+    val id = text("id")
+    val shiftId = text("shift_id")
+    val title = text("title")
+    val category = text("category")
+    val amountToman = long("amount_toman")
+    val paidFrom = text("paid_from")
+    val staffId = text("staff_id")
+    val createdAtMs = long("created_at_ms")
+    override val primaryKey = PrimaryKey(id)
+}

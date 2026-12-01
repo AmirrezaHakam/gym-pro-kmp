@@ -12,4 +12,6 @@ data class ServerConfig(
     val seedOwnerUsername: String = System.getenv("GYM_SEED_OWNER_USERNAME") ?: "owner",
     val seedOwnerMobile: String = System.getenv("GYM_SEED_OWNER_MOBILE") ?: "09120000001",
     val seedOwnerPassword: String = System.getenv("GYM_SEED_OWNER_PASSWORD") ?: "Owner@1234",
+    val backupDir: String = System.getenv("GYM_BACKUP_DIR") ?: "./backups",
+    val enableBackupScheduler: Boolean = (System.getenv("GYM_BACKUP_SCHEDULER") ?: "true").toBoolean(),
 )

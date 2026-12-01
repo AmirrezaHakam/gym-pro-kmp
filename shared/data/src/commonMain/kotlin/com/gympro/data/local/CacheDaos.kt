@@ -194,3 +194,54 @@ interface InvoiceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: InvoiceSummaryEntity)
 }
+
+@Dao
+interface ExpenseDao {
+    @Query(
+        """
+        SELECT * FROM expenses_cache
+        WHERE (:shiftId IS NULL OR :shiftId = '' OR shiftId = :shiftId)
+        ORDER BY createdAtMs DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun list(shiftId: String?, limit: Int, offset: Int): List<ExpenseEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM expenses_cache
+        WHERE (:shiftId IS NULL OR :shiftId = '' OR shiftId = :shiftId)
+        """
+    )
+    suspend fun count(shiftId: String?): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ExpenseEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ExpenseEntity)
+}
+
+@Dao
+interface ShiftHistoryDao {
+    @Query("SELECT * FROM shifts_history_cache ORDER BY openedAtMs DESC LIMIT :limit OFFSET :offset")
+    suspend fun list(limit: Int, offset: Int): List<ShiftHistoryEntity>
+
+    @Query("SELECT COUNT(*) FROM shifts_history_cache")
+    suspend fun count(): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ShiftHistoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ShiftHistoryEntity)
+}
+
+@Dao
+interface DashboardDao {
+    @Query("SELECT * FROM dashboard_snapshot_cache WHERE id = 'latest' LIMIT 1")
+    suspend fun getLatest(): DashboardSnapshotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(snapshot: DashboardSnapshotEntity)
+}

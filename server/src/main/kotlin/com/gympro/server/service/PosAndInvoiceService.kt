@@ -31,6 +31,7 @@ import com.gympro.server.db.WalletLedgerTable
 import com.gympro.server.plugins.AppException
 import com.gympro.server.service.MemberAndPlanService.Companion.toMember
 import com.gympro.server.service.ProductAndInventoryService.Companion.toProduct
+import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -45,7 +46,10 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
 
-class PosAndInvoiceService(private val database: Database) {
+class PosAndInvoiceService(
+    private val database: Database,
+    private val broadcaster: LiveMetricsBroadcaster? = null,
+) {
 
     fun checkoutInTx(staffId: String, request: PosCheckoutRequest): Invoice {
         val nowMs = System.currentTimeMillis()
@@ -358,6 +362,26 @@ class PosAndInvoiceService(private val database: Database) {
             timestampMs = nowMs,
         )
 
+        resolvedLines.forEach { (product, qty) ->
+            val remaining = product.stockQty - qty
+            if (remaining <= product.minStockAlert) {
+                broadcaster?.emitAlert(
+                    severity = "WARNING",
+                    code = "LOW_STOCK",
+                    messageFa = "هشدار کمبود موجودی «${product.name}» (موجودی فعلی: $remaining)",
+                    nowMs = nowMs,
+                )
+            }
+        }
+        broadcaster?.emitInvoiceCreated(
+            invoiceId = invoiceId,
+            invoiceNumber = invoiceNumber,
+            invoiceType = InvoiceType.POS.name,
+            totalPayableToman = totalPayableToman,
+            nowMs = nowMs,
+        )
+        broadcaster?.emitSnapshotInTx(nowMs)
+
         return Invoice(
             id = invoiceId,
             invoiceNumber = invoiceNumber,
@@ -609,6 +633,16 @@ class PosAndInvoiceService(private val database: Database) {
             metadataJson = """{"invoiceNumber":"${existing.invoiceNumber}","totalPayableToman":${existing.totalPayableToman},"reason":"$reason"}""",
             timestampMs = nowMs,
         )
+
+        broadcaster?.emitInvoiceVoided(
+            invoiceId = invoiceId,
+            invoiceNumber = existing.invoiceNumber,
+            invoiceType = existing.invoiceType.name,
+            totalPayableToman = existing.totalPayableToman,
+            voidedBy = staffId,
+            nowMs = nowMs,
+        )
+        broadcaster?.emitSnapshotInTx(nowMs)
 
         return loadInvoiceInTx(invoiceId)
     }

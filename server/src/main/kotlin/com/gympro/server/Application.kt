@@ -8,10 +8,14 @@ import com.gympro.server.db.DatabaseHandle
 import com.gympro.server.plugins.AppException
 import com.gympro.server.routes.registerSlice1Routes
 import com.gympro.server.routes.registerSlice2Routes
+import com.gympro.server.routes.registerSlice3Routes
 import com.gympro.server.security.JwtService
 import com.gympro.server.security.PinRateLimiter
 import com.gympro.server.service.AuthService
+import com.gympro.server.service.BackupService
 import com.gympro.server.service.CheckInAndLockerService
+import com.gympro.server.service.DashboardService
+import com.gympro.server.service.ExpenseService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.MemberAndPlanService
 import com.gympro.server.service.PosAndInvoiceService
@@ -20,9 +24,11 @@ import com.gympro.server.service.SeedService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
 import com.gympro.server.service.WalletService
+import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.auth.HttpAuthHeader
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopped
@@ -30,6 +36,7 @@ import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.jwt.jwt
+import io.ktor.server.auth.parseAuthorizationHeader
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
@@ -38,8 +45,17 @@ import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 
 fun main() {
     val config = ServerConfig()
@@ -58,24 +74,47 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     val dbHandle = DatabaseFactory.init(config.dbUrl)
     SeedService.seedIfEmpty(dbHandle.database, config)
 
+    val jwtService = JwtService(config)
+    val rateLimiter = PinRateLimiter()
+    val broadcaster = LiveMetricsBroadcaster(jsonSerializer)
+    val idempotencyService = IdempotencyService(dbHandle.database, jsonSerializer)
+    val authService = AuthService(dbHandle.database, config, jwtService, rateLimiter)
+    val shiftService = ShiftService(dbHandle.database, broadcaster)
+    val memberAndPlanService = MemberAndPlanService(dbHandle.database)
+    val subscriptionService = SubscriptionService(broadcaster)
+    val checkInAndLockerService = CheckInAndLockerService(dbHandle.database, broadcaster)
+    val productAndInventoryService = ProductAndInventoryService(dbHandle.database)
+    val walletService = WalletService(dbHandle.database, broadcaster)
+    val posAndInvoiceService = PosAndInvoiceService(dbHandle.database, broadcaster)
+    val expenseService = ExpenseService(dbHandle.database, broadcaster)
+    val dashboardService = DashboardService(dbHandle.database, shiftService)
+    val backupService = BackupService(dbHandle, config.backupDir)
+
+    val backupJob = if (config.enableBackupScheduler) {
+        launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(24.hours)
+                runCatching { backupService.createOnlineBackup(staffId = null) }
+            }
+        }
+    } else {
+        null
+    }
+
     monitor.subscribe(ApplicationStopped) {
+        backupJob?.cancel()
         dbHandle.close()
     }
 
-    val jwtService = JwtService(config)
-    val rateLimiter = PinRateLimiter()
-    val idempotencyService = IdempotencyService(dbHandle.database, jsonSerializer)
-    val authService = AuthService(dbHandle.database, config, jwtService, rateLimiter)
-    val shiftService = ShiftService(dbHandle.database)
-    val memberAndPlanService = MemberAndPlanService(dbHandle.database)
-    val subscriptionService = SubscriptionService()
-    val checkInAndLockerService = CheckInAndLockerService(dbHandle.database)
-    val productAndInventoryService = ProductAndInventoryService(dbHandle.database)
-    val walletService = WalletService(dbHandle.database)
-    val posAndInvoiceService = PosAndInvoiceService(dbHandle.database)
-
     install(ContentNegotiation) {
         json(jsonSerializer)
+    }
+
+    install(WebSockets) {
+        pingPeriod = 15.seconds
+        timeout = 30.seconds
+        maxFrameSize = Long.MAX_VALUE
+        masking = false
     }
 
     install(CallLogging) {
@@ -127,6 +166,12 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     install(Authentication) {
         jwt("auth-jwt") {
             verifier(jwtService.verifier)
+            authHeader { call ->
+                call.request.parseAuthorizationHeader()
+                    ?: call.request.queryParameters["token"]?.takeIf { it.isNotBlank() }?.let {
+                        HttpAuthHeader.Single("Bearer", it)
+                    }
+            }
             validate { credential ->
                 if (credential.payload.subject != null) JWTPrincipal(credential.payload) else null
             }
@@ -158,6 +203,16 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             productAndInventoryService = productAndInventoryService,
             walletService = walletService,
             posAndInvoiceService = posAndInvoiceService,
+        )
+        registerSlice3Routes(
+            database = dbHandle.database,
+            json = jsonSerializer,
+            idempotency = idempotencyService,
+            shiftService = shiftService,
+            expenseService = expenseService,
+            dashboardService = dashboardService,
+            backupService = backupService,
+            broadcaster = broadcaster,
         )
     }
 

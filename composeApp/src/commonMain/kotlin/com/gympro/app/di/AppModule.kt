@@ -2,10 +2,12 @@ package com.gympro.app.di
 
 import com.gympro.app.feature.auth.AuthViewModel
 import com.gympro.app.feature.checkin.CheckInViewModel
+import com.gympro.app.feature.dashboard.DashboardViewModel
 import com.gympro.app.feature.members.MembersViewModel
 import com.gympro.app.feature.pos.PosViewModel
 import com.gympro.app.feature.settings.SettingsViewModel
 import com.gympro.app.feature.shell.AppShellViewModel
+import com.gympro.app.feature.shift.ShiftViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -19,6 +21,12 @@ fun appModule(): Module = module {
             sessionManager = get(),
         )
     }
+    viewModel {
+        DashboardViewModel(
+            dashboardRepository = get(),
+            liveMetricsSocketClient = get(),
+        )
+    }
     viewModel { CheckInViewModel(checkInRepository = get(), memberRepository = get()) }
     viewModel { MembersViewModel(memberRepository = get(), subscriptionRepository = get()) }
     viewModel {
@@ -29,12 +37,20 @@ fun appModule(): Module = module {
         )
     }
     viewModel {
+        ShiftViewModel(
+            shiftRepository = get(),
+            expenseRepository = get(),
+        )
+    }
+    viewModel {
         SettingsViewModel(
             subscriptionRepository = get(),
             checkInRepository = get(),
             lockerAdminRepository = get(),
             authRepository = get(),
             staffAdminRepository = get(),
+            auditRepository = get(),
+            adminRepository = get(),
         )
     }
 }

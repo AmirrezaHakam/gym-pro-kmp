@@ -6,17 +6,23 @@ import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.repository.LockerAdminRepository
 import com.gympro.data.repository.StaffAdminRepository
 import com.gympro.data.storage.IdempotencyKeyGenerator
+import com.gympro.domain.dto.AuditVerifyResponse
+import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.model.AuditLog
+import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.StaffRole
+import com.gympro.domain.repository.AdminRepository
+import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
 import com.gympro.domain.repository.SubscriptionRepository
@@ -57,6 +63,15 @@ data class SettingsUiState(
     val staffPassword: String = "",
     val staffPin: String = "",
     val staffAllowPinSwitch: Boolean = true,
+    // Audit logs & backup (Slice 3)
+    val auditLogs: List<AuditLog> = emptyList(),
+    val auditSeverityFilter: AuditSeverity? = null,
+    val auditActionFilter: String = "",
+    val isLoadingAudit: Boolean = false,
+    val auditVerifyResult: AuditVerifyResponse? = null,
+    val isVerifyingChain: Boolean = false,
+    val lastBackup: BackupResponse? = null,
+    val isBackingUp: Boolean = false,
 )
 
 class SettingsViewModel(
@@ -65,6 +80,8 @@ class SettingsViewModel(
     private val lockerAdminRepository: LockerAdminRepository,
     private val authRepository: AuthRepository,
     private val staffAdminRepository: StaffAdminRepository,
+    private val auditRepository: AuditRepository,
+    private val adminRepository: AdminRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -398,6 +415,95 @@ class SettingsViewModel(
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(isSaving = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    // --- Audit Logs & Backup ---
+
+    fun loadAuditLogs() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAudit = true, errorMessage = null) }
+            auditRepository.listAuditLogs(
+                page = 1,
+                pageSize = 50,
+                actionType = state.auditActionFilter.trim().takeIf { it.isNotEmpty() },
+                severity = state.auditSeverityFilter,
+            ).fold(
+                onSuccess = { resp ->
+                    _uiState.update {
+                        it.copy(auditLogs = resp.items, isLoadingAudit = false)
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isLoadingAudit = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun onAuditSeverityFilterChange(severity: AuditSeverity?) {
+        _uiState.update { it.copy(auditSeverityFilter = severity) }
+        loadAuditLogs()
+    }
+
+    fun onAuditActionFilterChange(action: String) {
+        _uiState.update { it.copy(auditActionFilter = action) }
+    }
+
+    fun verifyAuditChain() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isVerifyingChain = true, errorMessage = null) }
+            auditRepository.verifyChain().fold(
+                onSuccess = { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isVerifyingChain = false,
+                            auditVerifyResult = resp,
+                            successMessage = if (resp.valid) {
+                                "زنجیره SHA-256 لاگ حسابرسی معتبر است (${resp.totalRecords} رکورد)."
+                            } else {
+                                null
+                            },
+                            errorMessage = if (!resp.valid) {
+                                "خطای اصالت زنجیره در ردیف ${resp.brokenAtSequence ?: "?"}: ${resp.message}"
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isVerifyingChain = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun triggerBackup() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackingUp = true, errorMessage = null) }
+            adminRepository.triggerBackup(IdempotencyKeyGenerator.newUuidV4()).fold(
+                onSuccess = { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isBackingUp = false,
+                            lastBackup = resp,
+                            successMessage = "نسخه پشتیبان آنلاین «${resp.filename}» با موفقیت ایجاد شد.",
+                        )
+                    }
+                    loadAuditLogs()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isBackingUp = false, errorMessage = err.toUserMessageFa())
                     }
                 },
             )

@@ -1,13 +1,19 @@
 package com.gympro.app.ui.format
 
 import com.gympro.data.remote.ApiException
+import com.gympro.data.remote.SocketConnectionState
 import com.gympro.domain.calendar.JalaliCalendar
+import com.gympro.domain.model.AuditSeverity
+import com.gympro.domain.model.CashLedgerEntryType
+import com.gympro.domain.model.ExpenseCategory
+import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.InventoryMovementType
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntryType
@@ -106,6 +112,47 @@ fun productCategoryLabelFa(category: String): String = when (category.trim().upp
     "ACCESSORY" -> "لوازم ورزشی"
     "GENERAL" -> "عمومی"
     else -> category
+}
+
+fun ExpenseCategory.labelFa(): String = when (this) {
+    ExpenseCategory.RENT_UTILITIES -> "اجاره و قبوض"
+    ExpenseCategory.SUPPLIES_RESTOCK -> "خرید اقلام مصرفی"
+    ExpenseCategory.EQUIPMENT_MAINTENANCE -> "تعمیر و نگهداری تجهیزات"
+    ExpenseCategory.COACH_PAYOUT -> "تسویه مربی"
+    ExpenseCategory.STAFF_SALARY -> "حقوق پرسنل"
+    ExpenseCategory.OTHER -> "سایر هزینه‌ها"
+}
+
+fun ExpensePaidFrom.labelFa(): String = when (this) {
+    ExpensePaidFrom.CASH_DRAWER -> "صندوق نقدی"
+    ExpensePaidFrom.BANK_ACCOUNT -> "حساب بانکی"
+}
+
+fun AuditSeverity.labelFa(): String = when (this) {
+    AuditSeverity.INFO -> "اطلاع"
+    AuditSeverity.WARNING -> "هشدار"
+    AuditSeverity.CRITICAL -> "بحرانی"
+}
+
+fun CashLedgerEntryType.labelFa(): String = when (this) {
+    CashLedgerEntryType.OPENING_FLOAT -> "تنخواه اولیه"
+    CashLedgerEntryType.SUBSCRIPTION_CASH_IN -> "فروش نقدی اشتراک"
+    CashLedgerEntryType.POS_CASH_IN -> "فروش نقدی بوفه"
+    CashLedgerEntryType.WALLET_TOPUP_CASH_IN -> "شارژ نقدی کیف پول"
+    CashLedgerEntryType.CASH_EXPENSE_OUT -> "پرداخت هزینه نقدی"
+    CashLedgerEntryType.VOID_CASH_REFUND_OUT -> "استرداد نقدی ابطال"
+}
+
+fun ShiftStatus.labelFa(): String = when (this) {
+    ShiftStatus.OPEN -> "باز"
+    ShiftStatus.CLOSED -> "بسته شده"
+}
+
+fun SocketConnectionState.labelFa(): String = when (this) {
+    SocketConnectionState.CONNECTED -> "آنلاین (زنده)"
+    SocketConnectionState.CONNECTING -> "در حال اتصال..."
+    SocketConnectionState.RECONNECTING -> "اتصال مجدد..."
+    SocketConnectionState.DISCONNECTED -> "قطع"
 }
 
 fun Throwable.toUserMessageFa(): String = when (this) {

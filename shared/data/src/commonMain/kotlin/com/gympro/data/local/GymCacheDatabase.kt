@@ -16,8 +16,11 @@ import androidx.room.RoomDatabaseConstructor
         PendingMutationEntity::class,
         ProductEntity::class,
         InvoiceSummaryEntity::class,
+        ExpenseEntity::class,
+        ShiftHistoryEntity::class,
+        DashboardSnapshotEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @ConstructedBy(GymCacheDatabaseConstructor::class)
@@ -31,6 +34,9 @@ abstract class GymCacheDatabase : RoomDatabase() {
     abstract fun pendingMutationDao(): PendingMutationDao
     abstract fun productDao(): ProductDao
     abstract fun invoiceDao(): InvoiceDao
+    abstract fun expenseDao(): ExpenseDao
+    abstract fun shiftHistoryDao(): ShiftHistoryDao
+    abstract fun dashboardDao(): DashboardDao
 }
 
 @Suppress("KotlinNoActualForExpect", "NO_ACTUAL_FOR_EXPECT")

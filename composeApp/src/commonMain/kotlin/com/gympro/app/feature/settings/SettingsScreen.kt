@@ -19,9 +19,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -54,9 +57,12 @@ import com.gympro.app.ui.components.InlineMessageBanner
 import com.gympro.app.ui.components.LoadingStateView
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.components.lockerStatusColors
+import com.gympro.app.ui.format.formatJalaliDateTime
 import com.gympro.app.ui.format.formatToman
+import com.gympro.app.ui.format.formatWithSeparators
 import com.gympro.app.ui.format.labelFa
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.StaffRole
@@ -72,11 +78,19 @@ fun SettingsScreen(
     val canManagePlans = RbacPolicy.hasPermission(actorRole, Permission.MANAGE_PLANS)
     val canManageLockers = RbacPolicy.hasPermission(actorRole, Permission.MANAGE_LOCKERS)
     val canManageStaff = RbacPolicy.hasPermission(actorRole, Permission.MANAGE_STAFF)
+    val canViewAuditLogs = RbacPolicy.hasPermission(actorRole, Permission.VIEW_AUDIT_LOGS)
+    val canVerifyChain = RbacPolicy.hasPermission(actorRole, Permission.VERIFY_AUDIT_CHAIN)
+    val canTriggerBackup = RbacPolicy.hasPermission(actorRole, Permission.TRIGGER_BACKUP)
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val tabCount = if (canViewAuditLogs) 4 else 3
+    val effectiveTab = selectedTab.coerceIn(0, tabCount - 1)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(canViewAuditLogs) {
         viewModel.loadAll()
+        if (canViewAuditLogs) {
+            viewModel.loadAuditLogs()
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -92,22 +106,30 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("تعرفه‌ها، کمدها و پرسنل", style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = viewModel::loadAll) {
+            Text("تنظیمات، پرسنل و لاگ حسابرسی", style = MaterialTheme.typography.titleLarge)
+            IconButton(
+                onClick = {
+                    viewModel.loadAll()
+                    if (canViewAuditLogs) viewModel.loadAuditLogs()
+                },
+            ) {
                 Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
             }
         }
 
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("پلن‌های اشتراک") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("کمدها") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("پرسنل") })
+        TabRow(selectedTabIndex = effectiveTab) {
+            Tab(selected = effectiveTab == 0, onClick = { selectedTab = 0 }, text = { Text("پلن‌ها") })
+            Tab(selected = effectiveTab == 1, onClick = { selectedTab = 1 }, text = { Text("کمدها") })
+            Tab(selected = effectiveTab == 2, onClick = { selectedTab = 2 }, text = { Text("پرسنل") })
+            if (canViewAuditLogs) {
+                Tab(selected = effectiveTab == 3, onClick = { selectedTab = 3 }, text = { Text("حسابرسی و بکاپ") })
+            }
         }
 
         if (state.isLoading && state.plans.isEmpty() && state.lockers.isEmpty()) {
             LoadingStateView()
         } else {
-            when (selectedTab) {
+            when (effectiveTab) {
                 0 -> PlansTab(
                     state = state,
                     canManagePlans = canManagePlans,
@@ -124,6 +146,16 @@ fun SettingsScreen(
                     state = state,
                     canManageStaff = canManageStaff,
                     onCreateStaff = viewModel::openCreateStaffDialog,
+                )
+                3 -> AuditAndBackupTab(
+                    state = state,
+                    canVerifyChain = canVerifyChain,
+                    canTriggerBackup = canTriggerBackup,
+                    onSeverityFilterChange = viewModel::onAuditSeverityFilterChange,
+                    onActionFilterChange = viewModel::onAuditActionFilterChange,
+                    onRefreshAudit = viewModel::loadAuditLogs,
+                    onVerifyChain = viewModel::verifyAuditChain,
+                    onTriggerBackup = viewModel::triggerBackup,
                 )
             }
         }
@@ -582,4 +614,150 @@ private fun CreateStaffDialog(
             TextButton(onClick = onDismiss) { Text("انصراف") }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AuditAndBackupTab(
+    state: SettingsUiState,
+    canVerifyChain: Boolean,
+    canTriggerBackup: Boolean,
+    onSeverityFilterChange: (AuditSeverity?) -> Unit,
+    onActionFilterChange: (String) -> Unit,
+    onRefreshAudit: () -> Unit,
+    onVerifyChain: () -> Unit,
+    onTriggerBackup: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (canVerifyChain || canTriggerBackup) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (canVerifyChain) {
+                    Button(
+                        onClick = onVerifyChain,
+                        enabled = !state.isVerifyingChain,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.isVerifyingChain) "در حال بررسی..." else "بررسی اصالت زنجیره SHA-256")
+                    }
+                }
+                if (canTriggerBackup) {
+                    OutlinedButton(
+                        onClick = onTriggerBackup,
+                        enabled = !state.isBackingUp,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.isBackingUp) "در حال پشتیبان‌گیری..." else "تهیه بکاپ آنلاین SQLite")
+                    }
+                }
+            }
+        }
+
+        state.auditVerifyResult?.let { res ->
+            StatusBadge(
+                text = if (res.valid) {
+                    "زنجیره حسابرسی سالم (${res.totalRecords} رکورد)"
+                } else {
+                    "تغییر غیرمجاز در ردیف ${res.brokenAtSequence ?: "?"}"
+                },
+                backgroundColor = if (res.valid) GymColors.EmeraldBg else GymColors.RedBg,
+                contentColor = if (res.valid) GymColors.EmeraldFg else GymColors.RedFg,
+            )
+        }
+
+        state.lastBackup?.let { bkp ->
+            val kb = (bkp.sizeBytes / 1024L).coerceAtLeast(1L)
+            StatusBadge(
+                text = "آخرین بکاپ: ${bkp.filename} (${kb.formatWithSeparators()} KB)",
+                backgroundColor = GymColors.PrimaryContainer,
+                contentColor = GymColors.OnPrimaryContainer,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = state.auditActionFilter,
+                onValueChange = onActionFilterChange,
+                label = { Text("فیلتر نوع عملیات (مثلاً SHIFT_CLOSED)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onRefreshAudit) {
+                Icon(Icons.Default.Search, contentDescription = "جستجو")
+            }
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = state.auditSeverityFilter == null,
+                onClick = { onSeverityFilterChange(null) },
+                label = { Text("همه") },
+            )
+            AuditSeverity.entries.forEach { sev ->
+                FilterChip(
+                    selected = state.auditSeverityFilter == sev,
+                    onClick = { onSeverityFilterChange(sev) },
+                    label = { Text(sev.labelFa()) },
+                )
+            }
+        }
+
+        if (state.isLoadingAudit && state.auditLogs.isEmpty()) {
+            LoadingStateView(label = "در حال دریافت لاگ حسابرسی...")
+        } else if (state.auditLogs.isEmpty()) {
+            EmptyStateView(title = "رکورد حسابرسی یافت نشد")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.auditLogs, key = { it.id }) { log ->
+                    val (bg, fg) = when (log.severity) {
+                        AuditSeverity.INFO -> GymColors.SlateBg to GymColors.SlateFg
+                        AuditSeverity.WARNING -> GymColors.AmberBg to GymColors.AmberFg
+                        AuditSeverity.CRITICAL -> GymColors.RedBg to GymColors.RedFg
+                    }
+                    Card(
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "#${log.sequenceNumber} • ${log.actionType}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                StatusBadge(log.severity.labelFa(), bg, fg)
+                            }
+                            Text(log.description, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${log.staffName} • ${log.timestampMs.formatJalaliDateTime()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Hash: ${log.currentHash.take(16)}...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

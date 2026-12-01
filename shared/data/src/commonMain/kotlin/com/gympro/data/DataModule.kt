@@ -2,9 +2,13 @@ package com.gympro.data
 
 import com.gympro.data.remote.GymProApiClient
 import com.gympro.data.remote.HttpClientFactory
-import com.gympro.data.repository.AuditRepositoryStubImpl
+import com.gympro.data.remote.LiveMetricsSocketClient
+import com.gympro.data.repository.AdminRepositoryImpl
+import com.gympro.data.repository.AuditRepositoryImpl
 import com.gympro.data.repository.AuthRepositoryImpl
 import com.gympro.data.repository.CheckInRepositoryImpl
+import com.gympro.data.repository.DashboardRepositoryImpl
+import com.gympro.data.repository.ExpenseRepositoryImpl
 import com.gympro.data.repository.LockerAdminRepository
 import com.gympro.data.repository.MemberRepositoryImpl
 import com.gympro.data.repository.PosRepositoryImpl
@@ -17,9 +21,12 @@ import com.gympro.domain.hardware.AccessControlBridge
 import com.gympro.domain.hardware.NoOpAccessControlBridge
 import com.gympro.domain.hardware.NoOpReceiptPrinter
 import com.gympro.domain.hardware.ReceiptPrinter
+import com.gympro.domain.repository.AdminRepository
 import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
+import com.gympro.domain.repository.DashboardRepository
+import com.gympro.domain.repository.ExpenseRepository
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
@@ -111,7 +118,42 @@ fun dataModule(): Module = module {
             sessionManager = get(),
         )
     }
-    single<AuditRepository> { AuditRepositoryStubImpl() }
+    single {
+        LiveMetricsSocketClient(
+            httpClient = get(),
+            appConfigStore = get(),
+            tokenStore = get(),
+            json = get(),
+        )
+    }
+    single<ExpenseRepository> {
+        ExpenseRepositoryImpl(
+            api = get(),
+            db = get(),
+            sessionManager = get(),
+        )
+    }
+    single<DashboardRepository> {
+        DashboardRepositoryImpl(
+            api = get(),
+            db = get(),
+            json = get(),
+            sessionManager = get(),
+            socketClient = get(),
+        )
+    }
+    single<AuditRepository> {
+        AuditRepositoryImpl(
+            api = get(),
+            sessionManager = get(),
+        )
+    }
+    single<AdminRepository> {
+        AdminRepositoryImpl(
+            api = get(),
+            sessionManager = get(),
+        )
+    }
 
     single<ReceiptPrinter> { NoOpReceiptPrinter() }
     single<AccessControlBridge> { NoOpAccessControlBridge() }

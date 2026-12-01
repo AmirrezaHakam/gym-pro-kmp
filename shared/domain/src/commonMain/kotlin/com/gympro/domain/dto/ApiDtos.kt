@@ -1,6 +1,8 @@
 package com.gympro.domain.dto
 
 import com.gympro.domain.model.CheckIn
+import com.gympro.domain.model.ExpenseCategory
+import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.InventoryMovementType
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.Locker
@@ -322,4 +324,102 @@ data class PosCheckoutRequest(
 @Serializable
 data class VoidInvoiceRequest(
     val reason: String,
+)
+
+// --- Slice 3: Expenses, Shift Close, Live Dashboard, Audit & Backup ---
+
+@Serializable
+data class CreateExpenseRequest(
+    val title: String,
+    val category: ExpenseCategory,
+    val amountToman: Long,
+    val paidFrom: ExpensePaidFrom,
+)
+
+@Serializable
+data class CloseShiftRequest(
+    val actualCountedCashToman: Long,
+    val notes: String = "",
+)
+
+@Serializable
+data class ShiftSummaryDto(
+    val shift: Shift,
+    val liveExpectedCashToman: Long,
+    val expenseCount: Int,
+    val totalExpensesToman: Long,
+)
+
+@Serializable
+data class LiveMetricsSnapshotDto(
+    val activeCheckInsCount: Int,
+    val occupiedLockersCount: Int,
+    val totalLockersCount: Int,
+    val openShiftId: String?,
+    val liveShiftCashToman: Long,
+    val liveShiftRevenueToman: Long,
+    val lowStockCount: Int,
+    val expiringSubsCount: Int,
+)
+
+@Serializable
+data class LiveEventDto(
+    val eventId: String,
+    val type: String,
+    val timestampMs: Long,
+    val payloadJson: String,
+)
+
+@Serializable
+data class ExpiringSubscriptionDto(
+    val subscriptionId: String,
+    val memberId: String,
+    val memberName: String,
+    val memberMobile: String,
+    val planTitle: String,
+    val effectiveEndsAtMs: Long,
+    val remainingSessions: Int? = null,
+    val daysRemaining: Int,
+)
+
+@Serializable
+data class LowStockProductDto(
+    val productId: String,
+    val sku: String,
+    val name: String,
+    val category: String,
+    val stockQty: Int,
+    val minStockAlert: Int,
+)
+
+@Serializable
+data class OwnerDashboardDto(
+    val snapshot: LiveMetricsSnapshotDto,
+    val activeShift: ShiftDetailDto? = null,
+    val todayRevenueToman: Long,
+    val todaySubscriptionRevenueToman: Long,
+    val todayPosRevenueToman: Long,
+    val todayPosGrossProfitToman: Long,
+    val todayWalletTopUpToman: Long,
+    val todayExpensesToman: Long,
+    val revenueByChannel: Map<PaymentChannel, Long> = emptyMap(),
+    val expiringSubscriptions: List<ExpiringSubscriptionDto> = emptyList(),
+    val lowStockProducts: List<LowStockProductDto> = emptyList(),
+    val recentShiftAlerts: List<String> = emptyList(),
+    val generatedAtMs: Long,
+)
+
+@Serializable
+data class AuditVerifyResponse(
+    val valid: Boolean,
+    val totalRecords: Long,
+    val brokenAtSequence: Long? = null,
+    val message: String = "",
+)
+
+@Serializable
+data class BackupResponse(
+    val filename: String,
+    val sizeBytes: Long,
+    val createdAtMs: Long,
 )

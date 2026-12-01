@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.LockOpen
@@ -66,12 +68,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.feature.checkin.CheckInScreen
 import com.gympro.app.feature.checkin.CheckInViewModel
+import com.gympro.app.feature.dashboard.DashboardViewModel
+import com.gympro.app.feature.dashboard.OwnerLiveDashboardScreen
 import com.gympro.app.feature.members.MembersScreen
 import com.gympro.app.feature.members.MembersViewModel
 import com.gympro.app.feature.pos.PosScreen
 import com.gympro.app.feature.pos.PosViewModel
 import com.gympro.app.feature.settings.SettingsScreen
 import com.gympro.app.feature.settings.SettingsViewModel
+import com.gympro.app.feature.shift.ShiftReconcileScreen
+import com.gympro.app.feature.shift.ShiftViewModel
 import com.gympro.app.ui.components.InlineMessageBanner
 import com.gympro.app.ui.components.OfflineBanner
 import com.gympro.app.ui.components.StatusBadge
@@ -84,9 +90,11 @@ import com.gympro.domain.rbac.RbacPolicy
 import org.koin.compose.viewmodel.koinViewModel
 
 enum class MainDestination(val labelFa: String, val icon: ImageVector) {
-    CHECK_IN("پذیرش و کمد", Icons.Default.HowToReg),
-    MEMBERS("اعضا و اشتراک", Icons.Default.Groups),
-    POS("بوفه و مکمل", Icons.Default.PointOfSale),
+    DASHBOARD("داشبورد", Icons.Default.Dashboard),
+    CHECK_IN("پذیرش", Icons.Default.HowToReg),
+    MEMBERS("اعضا", Icons.Default.Groups),
+    POS("بوفه", Icons.Default.PointOfSale),
+    SHIFT("مالی", Icons.Default.AccountBalanceWallet),
     SETTINGS("تنظیمات", Icons.Default.Settings),
 }
 
@@ -98,14 +106,38 @@ fun MainShell(
     val shellState by shellViewModel.uiState.collectAsStateWithLifecycle()
     val isOffline by shellViewModel.isOffline.collectAsStateWithLifecycle()
 
+    val dashboardViewModel: DashboardViewModel = koinViewModel()
     val checkInViewModel: CheckInViewModel = koinViewModel()
     val membersViewModel: MembersViewModel = koinViewModel()
     val posViewModel: PosViewModel = koinViewModel()
+    val shiftViewModel: ShiftViewModel = koinViewModel()
     val settingsViewModel: SettingsViewModel = koinViewModel()
 
-    var selectedDestination by rememberSaveable { mutableStateOf(MainDestination.CHECK_IN) }
+    val canViewDashboard = RbacPolicy.hasPermission(staff.role, Permission.VIEW_DASHBOARD_ANALYTICS)
+    val railDestinations = buildList {
+        if (canViewDashboard) add(MainDestination.DASHBOARD)
+        add(MainDestination.CHECK_IN)
+        add(MainDestination.MEMBERS)
+        add(MainDestination.POS)
+        add(MainDestination.SHIFT)
+        add(MainDestination.SETTINGS)
+    }
+    val compactBottomDestinations = buildList {
+        if (canViewDashboard) add(MainDestination.DASHBOARD)
+        add(MainDestination.CHECK_IN)
+        add(MainDestination.MEMBERS)
+        add(MainDestination.POS)
+        add(MainDestination.SHIFT)
+    }
 
-    LaunchedEffect(staff.id) {
+    var selectedDestination by rememberSaveable {
+        mutableStateOf(if (canViewDashboard) MainDestination.DASHBOARD else MainDestination.CHECK_IN)
+    }
+
+    LaunchedEffect(staff.id, canViewDashboard) {
+        if (!canViewDashboard && selectedDestination == MainDestination.DASHBOARD) {
+            selectedDestination = MainDestination.CHECK_IN
+        }
         shellViewModel.refreshShift()
     }
 
@@ -120,6 +152,8 @@ fun MainShell(
                     state = shellState,
                     isExpanded = true,
                     isCompactHeader = false,
+                    isSettingsSelected = selectedDestination == MainDestination.SETTINGS,
+                    onOpenSettings = { selectedDestination = MainDestination.SETTINGS },
                     onRefreshShift = shellViewModel::refreshShift,
                     onOpenShift = shellViewModel::openOpenShiftDialog,
                     onPinSwitch = shellViewModel::openPinSwitchDialog,
@@ -139,7 +173,7 @@ fun MainShell(
                         modifier = Modifier.fillMaxHeight(),
                     ) {
                         Spacer(Modifier.size(12.dp))
-                        MainDestination.entries.forEach { dest ->
+                        railDestinations.forEach { dest ->
                             NavigationRailItem(
                                 selected = selectedDestination == dest,
                                 onClick = { selectedDestination = dest },
@@ -154,10 +188,13 @@ fun MainShell(
                             destination = selectedDestination,
                             staff = staff,
                             expanded = true,
+                            dashboardViewModel = dashboardViewModel,
                             checkInViewModel = checkInViewModel,
                             membersViewModel = membersViewModel,
                             posViewModel = posViewModel,
+                            shiftViewModel = shiftViewModel,
                             settingsViewModel = settingsViewModel,
+                            onOpenShift = shellViewModel::openOpenShiftDialog,
                             onShiftRefreshNeeded = shellViewModel::refreshShift,
                         )
                     }
@@ -172,6 +209,8 @@ fun MainShell(
                             state = shellState,
                             isExpanded = false,
                             isCompactHeader = isCompactHeader,
+                            isSettingsSelected = selectedDestination == MainDestination.SETTINGS,
+                            onOpenSettings = { selectedDestination = MainDestination.SETTINGS },
                             onRefreshShift = shellViewModel::refreshShift,
                             onOpenShift = shellViewModel::openOpenShiftDialog,
                             onPinSwitch = shellViewModel::openPinSwitchDialog,
@@ -188,12 +227,19 @@ fun MainShell(
                 },
                 bottomBar = {
                     NavigationBar {
-                        MainDestination.entries.forEach { dest ->
+                        compactBottomDestinations.forEach { dest ->
                             NavigationBarItem(
                                 selected = selectedDestination == dest,
                                 onClick = { selectedDestination = dest },
                                 icon = { Icon(dest.icon, contentDescription = dest.labelFa) },
-                                label = { Text(dest.labelFa) },
+                                label = {
+                                    Text(
+                                        text = dest.labelFa,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                             )
                         }
                     }
@@ -204,10 +250,13 @@ fun MainShell(
                         destination = selectedDestination,
                         staff = staff,
                         expanded = false,
+                        dashboardViewModel = dashboardViewModel,
                         checkInViewModel = checkInViewModel,
                         membersViewModel = membersViewModel,
                         posViewModel = posViewModel,
+                        shiftViewModel = shiftViewModel,
                         settingsViewModel = settingsViewModel,
+                        onOpenShift = shellViewModel::openOpenShiftDialog,
                         onShiftRefreshNeeded = shellViewModel::refreshShift,
                     )
                 }
@@ -241,13 +290,20 @@ private fun DestinationContent(
     destination: MainDestination,
     staff: StaffSummaryDto,
     expanded: Boolean,
+    dashboardViewModel: DashboardViewModel,
     checkInViewModel: CheckInViewModel,
     membersViewModel: MembersViewModel,
     posViewModel: PosViewModel,
+    shiftViewModel: ShiftViewModel,
     settingsViewModel: SettingsViewModel,
+    onOpenShift: () -> Unit,
     onShiftRefreshNeeded: () -> Unit,
 ) {
     when (destination) {
+        MainDestination.DASHBOARD -> OwnerLiveDashboardScreen(
+            viewModel = dashboardViewModel,
+            expanded = expanded,
+        )
         MainDestination.CHECK_IN -> CheckInScreen(
             viewModel = checkInViewModel,
             actorRole = staff.role,
@@ -266,6 +322,12 @@ private fun DestinationContent(
             expanded = expanded,
             onShiftRefreshNeeded = onShiftRefreshNeeded,
         )
+        MainDestination.SHIFT -> ShiftReconcileScreen(
+            viewModel = shiftViewModel,
+            actorRole = staff.role,
+            onOpenShift = onOpenShift,
+            onShiftRefreshNeeded = onShiftRefreshNeeded,
+        )
         MainDestination.SETTINGS -> SettingsScreen(
             viewModel = settingsViewModel,
             actorRole = staff.role,
@@ -279,6 +341,8 @@ private fun PersistentOperatorShiftBar(
     state: AppShellUiState,
     isExpanded: Boolean,
     isCompactHeader: Boolean,
+    isSettingsSelected: Boolean,
+    onOpenSettings: () -> Unit,
     onRefreshShift: () -> Unit,
     onOpenShift: () -> Unit,
     onPinSwitch: () -> Unit,
@@ -331,6 +395,19 @@ private fun PersistentOperatorShiftBar(
                                 Icon(
                                     Icons.Default.SwitchAccount,
                                     contentDescription = "تغییر سریع اپراتور با پین",
+                                )
+                            }
+                        }
+                        if (!isExpanded) {
+                            IconButton(onClick = onOpenSettings) {
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = "تنظیمات و حسابرسی",
+                                    tint = if (isSettingsSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                         }
@@ -431,6 +508,19 @@ private fun PersistentOperatorShiftBar(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(if (isExpanded) "تغییر اپراتور (PIN)" else "تغییر اپراتور")
+                        }
+                    }
+                    if (!isExpanded) {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "تنظیمات و حسابرسی",
+                                tint = if (isSettingsSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
                     IconButton(onClick = onRefreshShift) {

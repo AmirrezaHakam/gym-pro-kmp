@@ -21,6 +21,7 @@ import com.gympro.server.plugins.AppException
 import com.gympro.server.service.MemberAndPlanService.Companion.toCheckIn
 import com.gympro.server.service.MemberAndPlanService.Companion.toMember
 import com.gympro.server.service.MemberAndPlanService.Companion.toSubscription
+import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -33,7 +34,10 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
 
-class CheckInAndLockerService(private val database: Database) {
+class CheckInAndLockerService(
+    private val database: Database,
+    private val broadcaster: LiveMetricsBroadcaster? = null,
+) {
     fun listLockers(zone: String?): List<Locker> = transaction(database) {
         val query = if (!zone.isNullOrBlank()) {
             LockersTable.selectAll().where { LockersTable.zone eq zone.trim() }
@@ -295,6 +299,8 @@ class CheckInAndLockerService(private val database: Database) {
         )
 
         val checkIn = CheckInsTable.selectAll().where { CheckInsTable.id eq checkInId }.single().toCheckIn()
+        broadcaster?.emitCheckInUpdated("IN", checkInId, member.fullName, request.lockerId, nowMs)
+        broadcaster?.emitSnapshotInTx(nowMs)
         return CheckInResultDto(
             checkIn = checkIn,
             subscription = updatedSub,
@@ -355,6 +361,8 @@ class CheckInAndLockerService(private val database: Database) {
         )
 
         val updatedCheckIn = CheckInsTable.selectAll().where { CheckInsTable.id eq checkInId }.single().toCheckIn()
+        broadcaster?.emitCheckInUpdated("OUT", checkInId, member.fullName, checkIn.lockerId, nowMs)
+        broadcaster?.emitSnapshotInTx(nowMs)
         return CheckInResultDto(
             checkIn = updatedCheckIn,
             subscription = sub,
@@ -442,6 +450,8 @@ class CheckInAndLockerService(private val database: Database) {
         )
 
         val updatedCheckIn = CheckInsTable.selectAll().where { CheckInsTable.id eq checkInId }.single().toCheckIn()
+        broadcaster?.emitCheckInUpdated("VOID", checkInId, member.fullName, checkIn.lockerId, nowMs)
+        broadcaster?.emitSnapshotInTx(nowMs)
         return CheckInResultDto(
             checkIn = updatedCheckIn,
             subscription = finalSub,

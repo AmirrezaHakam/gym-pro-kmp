@@ -5,14 +5,19 @@ import com.gympro.data.local.toDomain
 import com.gympro.data.local.toEntity
 import com.gympro.data.remote.ApiException
 import com.gympro.data.remote.GymProApiClient
+import com.gympro.data.remote.LiveMetricsSocketClient
 import com.gympro.data.remote.clearCachedBearerTokens
 import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
+import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
+import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.CheckInResultDto
+import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
+import com.gympro.domain.dto.CreateExpenseRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
@@ -21,16 +26,19 @@ import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
 import com.gympro.domain.dto.FreezeSubscriptionRequest
+import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.LoginRequest
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
+import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PinSwitchRequest
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.RefreshTokenRequest
 import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
@@ -43,7 +51,9 @@ import com.gympro.domain.dto.VoidInvoiceRequest
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
+import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.Expense
 import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
@@ -53,9 +63,12 @@ import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntry
+import com.gympro.domain.repository.AdminRepository
 import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
+import com.gympro.domain.repository.DashboardRepository
+import com.gympro.domain.repository.ExpenseRepository
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
@@ -63,6 +76,7 @@ import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 
 interface StaffAdminRepository {
@@ -199,6 +213,44 @@ class ShiftRepositoryImpl(
         val opened = api.openShift(request, idempotencyKey)
         db.shiftDao().upsert(opened.toEntity(json))
         opened
+    }
+
+    override suspend fun closeShift(
+        shiftId: String,
+        request: CloseShiftRequest,
+        idempotencyKey: String,
+    ): Result<ShiftDetailDto> = executeOnline(sessionManager) {
+        val closed = api.closeShift(shiftId, request, idempotencyKey)
+        db.shiftDao().clearAll()
+        closed
+    }
+
+    override suspend fun listShifts(
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<ShiftSummaryDto>> {
+        return try {
+            val remote = api.listShifts(page, pageSize)
+            sessionManager.markOnline()
+            db.shiftHistoryDao().upsertAll(remote.items.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val safePage = page.coerceAtLeast(1)
+                val safeSize = pageSize.coerceIn(1, 100)
+                val offset = (safePage - 1) * safeSize
+                val cached = db.shiftHistoryDao().list(safeSize, offset).map { it.toDomain() }
+                val total = db.shiftHistoryDao().count()
+                Result.success(PagedResponse(items = cached, page = safePage, pageSize = safeSize, totalCount = total))
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
     }
 
     override suspend fun getShiftCashLedger(
@@ -709,9 +761,114 @@ class PosRepositoryImpl(
     }
 }
 
-class AuditRepositoryStubImpl : AuditRepository {
-    override suspend fun listAuditLogs(page: Int, pageSize: Int): Result<PagedResponse<AuditLog>> =
-        Result.success(PagedResponse(emptyList(), page, pageSize, 0L))
+class ExpenseRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val sessionManager: SessionManager,
+) : ExpenseRepository {
+
+    override suspend fun listExpenses(
+        shiftId: String?,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<Expense>> {
+        return try {
+            val remote = api.listExpenses(shiftId, page, pageSize)
+            sessionManager.markOnline()
+            db.expenseDao().upsertAll(remote.items.map { it.toEntity() })
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val safePage = page.coerceAtLeast(1)
+                val safeSize = pageSize.coerceIn(1, 100)
+                val offset = (safePage - 1) * safeSize
+                val normalizedShift = shiftId?.takeIf { it.isNotBlank() }
+                val cached = db.expenseDao().list(normalizedShift, safeSize, offset).map { it.toDomain() }
+                val total = db.expenseDao().count(normalizedShift)
+                Result.success(PagedResponse(items = cached, page = safePage, pageSize = safeSize, totalCount = total))
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override suspend fun createExpense(
+        request: CreateExpenseRequest,
+        idempotencyKey: String,
+    ): Result<Expense> = executeOnline(sessionManager) {
+        val created = api.createExpense(request, idempotencyKey)
+        db.expenseDao().upsert(created.toEntity())
+        created
+    }
+}
+
+class DashboardRepositoryImpl(
+    private val api: GymProApiClient,
+    private val db: GymCacheDatabase,
+    private val json: Json,
+    private val sessionManager: SessionManager,
+    private val socketClient: LiveMetricsSocketClient,
+) : DashboardRepository {
+
+    override suspend fun getSummary(fromMs: Long?, toMs: Long?): Result<OwnerDashboardDto> {
+        return try {
+            val remote = api.getDashboardSummary(fromMs, toMs)
+            sessionManager.markOnline()
+            if (fromMs == null && toMs == null) {
+                db.dashboardDao().upsert(remote.toEntity(json))
+            }
+            Result.success(remote)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: ApiException) {
+            if (ex.isNetworkError) {
+                sessionManager.markOffline()
+                val cached = db.dashboardDao().getLatest()?.toDomain(json)
+                if (cached != null) Result.success(cached) else Result.failure(ex)
+            } else {
+                Result.failure(ex)
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    override fun observeLiveEvents(): Flow<LiveEventDto> = socketClient.observeLiveEvents()
+}
+
+class AuditRepositoryImpl(
+    private val api: GymProApiClient,
+    private val sessionManager: SessionManager,
+) : AuditRepository {
+
+    override suspend fun listAuditLogs(
+        page: Int,
+        pageSize: Int,
+        actionType: String?,
+        severity: AuditSeverity?,
+    ): Result<PagedResponse<AuditLog>> = executeOnline(sessionManager) {
+        api.listAuditLogs(page, pageSize, actionType, severity)
+    }
+
+    override suspend fun verifyChain(): Result<AuditVerifyResponse> = executeOnline(sessionManager) {
+        api.verifyAuditChain()
+    }
+}
+
+class AdminRepositoryImpl(
+    private val api: GymProApiClient,
+    private val sessionManager: SessionManager,
+) : AdminRepository {
+
+    override suspend fun triggerBackup(idempotencyKey: String): Result<BackupResponse> =
+        executeOnline(sessionManager) {
+            api.triggerBackup(idempotencyKey)
+        }
 }
 
 private suspend inline fun <T> executeOnline(

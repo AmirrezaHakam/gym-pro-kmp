@@ -3,9 +3,14 @@ package com.gympro.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.model.CheckIn
 import com.gympro.domain.model.CheckInStatus
+import com.gympro.domain.model.Expense
+import com.gympro.domain.model.ExpenseCategory
+import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceItem
 import com.gympro.domain.model.InvoiceStatus
@@ -449,3 +454,110 @@ fun InvoiceSummaryEntity.toDomain(json: Json): Invoice {
         payments = parsedPayments,
     )
 }
+
+@Entity(tableName = "expenses_cache")
+data class ExpenseEntity(
+    @PrimaryKey val id: String,
+    val shiftId: String,
+    val title: String,
+    val category: String,
+    val amountToman: Long,
+    val paidFrom: String,
+    val staffId: String,
+    val createdAtMs: Long,
+)
+
+@Entity(tableName = "shifts_history_cache")
+data class ShiftHistoryEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val openedByStaffId: String,
+    val closedByStaffId: String?,
+    val status: String,
+    val openedAtMs: Long,
+    val closedAtMs: Long?,
+    val openingCashToman: Long,
+    val expectedCashToman: Long,
+    val actualCountedCashToman: Long?,
+    val discrepancyToman: Long,
+    val notes: String,
+    val liveExpectedCashToman: Long,
+    val expenseCount: Int,
+    val totalExpensesToman: Long,
+)
+
+@Entity(tableName = "dashboard_snapshot_cache")
+data class DashboardSnapshotEntity(
+    @PrimaryKey val id: String = "latest",
+    val payloadJson: String,
+    val updatedAtMs: Long,
+)
+
+fun Expense.toEntity(): ExpenseEntity = ExpenseEntity(
+    id = id,
+    shiftId = shiftId,
+    title = title,
+    category = category.name,
+    amountToman = amountToman,
+    paidFrom = paidFrom.name,
+    staffId = staffId,
+    createdAtMs = createdAtMs,
+)
+
+fun ExpenseEntity.toDomain(): Expense = Expense(
+    id = id,
+    shiftId = shiftId,
+    title = title,
+    category = ExpenseCategory.valueOf(category),
+    amountToman = amountToman,
+    paidFrom = ExpensePaidFrom.valueOf(paidFrom),
+    staffId = staffId,
+    createdAtMs = createdAtMs,
+)
+
+fun ShiftSummaryDto.toEntity(): ShiftHistoryEntity = ShiftHistoryEntity(
+    id = shift.id,
+    title = shift.title,
+    openedByStaffId = shift.openedByStaffId,
+    closedByStaffId = shift.closedByStaffId,
+    status = shift.status.name,
+    openedAtMs = shift.openedAtMs,
+    closedAtMs = shift.closedAtMs,
+    openingCashToman = shift.openingCashToman,
+    expectedCashToman = shift.expectedCashToman,
+    actualCountedCashToman = shift.actualCountedCashToman,
+    discrepancyToman = shift.discrepancyToman,
+    notes = shift.notes,
+    liveExpectedCashToman = liveExpectedCashToman,
+    expenseCount = expenseCount,
+    totalExpensesToman = totalExpensesToman,
+)
+
+fun ShiftHistoryEntity.toDomain(): ShiftSummaryDto = ShiftSummaryDto(
+    shift = Shift(
+        id = id,
+        title = title,
+        openedByStaffId = openedByStaffId,
+        closedByStaffId = closedByStaffId,
+        status = ShiftStatus.valueOf(status),
+        openedAtMs = openedAtMs,
+        closedAtMs = closedAtMs,
+        openingCashToman = openingCashToman,
+        expectedCashToman = expectedCashToman,
+        actualCountedCashToman = actualCountedCashToman,
+        discrepancyToman = discrepancyToman,
+        notes = notes,
+    ),
+    liveExpectedCashToman = liveExpectedCashToman,
+    expenseCount = expenseCount,
+    totalExpensesToman = totalExpensesToman,
+)
+
+fun OwnerDashboardDto.toEntity(json: Json): DashboardSnapshotEntity = DashboardSnapshotEntity(
+    id = "latest",
+    payloadJson = json.encodeToString(this),
+    updatedAtMs = generatedAtMs,
+)
+
+fun DashboardSnapshotEntity.toDomain(json: Json): OwnerDashboardDto? =
+    runCatching { json.decodeFromString<OwnerDashboardDto>(payloadJson) }.getOrNull()

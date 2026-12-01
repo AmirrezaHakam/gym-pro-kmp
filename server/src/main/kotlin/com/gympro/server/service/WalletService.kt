@@ -25,6 +25,7 @@ import com.gympro.server.db.PaymentsTable
 import com.gympro.server.db.WalletLedgerTable
 import com.gympro.server.plugins.AppException
 import com.gympro.server.service.MemberAndPlanService.Companion.toMember
+import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -36,7 +37,10 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
 
-class WalletService(private val database: Database) {
+class WalletService(
+    private val database: Database,
+    private val broadcaster: LiveMetricsBroadcaster? = null,
+) {
 
     fun topUpWalletInTx(
         staffId: String,
@@ -266,6 +270,15 @@ class WalletService(private val database: Database) {
                 )
             ),
         )
+
+        broadcaster?.emitInvoiceCreated(
+            invoiceId = invoiceId,
+            invoiceNumber = invoiceNumber,
+            invoiceType = InvoiceType.WALLET_TOPUP.name,
+            totalPayableToman = request.amountToman,
+            nowMs = nowMs,
+        )
+        broadcaster?.emitSnapshotInTx(nowMs)
 
         return WalletTopUpResponse(
             invoice = invoice,

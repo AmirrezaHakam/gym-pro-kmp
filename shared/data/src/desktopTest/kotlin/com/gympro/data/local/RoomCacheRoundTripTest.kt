@@ -4,9 +4,15 @@ import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.gympro.data.remote.HttpClientFactory
 import com.gympro.domain.dto.ActiveCheckInDto
+import com.gympro.domain.dto.LiveMetricsSnapshotDto
+import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.model.CheckIn
 import com.gympro.domain.model.CheckInStatus
+import com.gympro.domain.model.Expense
+import com.gympro.domain.model.ExpenseCategory
+import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceItem
 import com.gympro.domain.model.InvoiceItemType
@@ -43,6 +49,7 @@ class RoomCacheRoundTripTest {
         val db = Room.databaseBuilder<GymCacheDatabase>(name = dbFile.absolutePath)
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
+            .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
         try {
@@ -230,6 +237,69 @@ class RoomCacheRoundTripTest {
                 1L,
                 db.invoiceDao().count(shiftId = "shift-1", memberId = null, status = InvoiceStatus.PAID.name),
             )
+
+            // Slice 3 entities: ExpenseEntity, ShiftHistoryEntity, DashboardSnapshotEntity
+            val expense = Expense(
+                id = "exp-1",
+                shiftId = "shift-1",
+                title = "آب معدنی بوفه",
+                category = ExpenseCategory.SUPPLIES_RESTOCK,
+                amountToman = 150_000L,
+                paidFrom = ExpensePaidFrom.CASH_DRAWER,
+                staffId = "staff-1",
+                createdAtMs = 4000L,
+            )
+            db.expenseDao().upsert(expense.toEntity())
+            assertEquals(listOf(expense), db.expenseDao().list("shift-1", limit = 10, offset = 0).map { it.toDomain() })
+            assertEquals(1L, db.expenseDao().count("shift-1"))
+
+            val shiftHistory = ShiftSummaryDto(
+                shift = Shift(
+                    id = "shift-old-1",
+                    title = "شیفت دیروز",
+                    openedByStaffId = "staff-1",
+                    closedByStaffId = "staff-1",
+                    status = ShiftStatus.CLOSED,
+                    openedAtMs = 1000L,
+                    closedAtMs = 5000L,
+                    openingCashToman = 500_000L,
+                    expectedCashToman = 1_200_000L,
+                    actualCountedCashToman = 1_200_000L,
+                    discrepancyToman = 0L,
+                    notes = "تسویه کامل",
+                ),
+                liveExpectedCashToman = 1_200_000L,
+                expenseCount = 2,
+                totalExpensesToman = 180_000L,
+            )
+            db.shiftHistoryDao().upsert(shiftHistory.toEntity())
+            assertEquals(listOf(shiftHistory), db.shiftHistoryDao().list(limit = 10, offset = 0).map { it.toDomain() })
+            assertEquals(1L, db.shiftHistoryDao().count())
+
+            val dashboard = OwnerDashboardDto(
+                snapshot = LiveMetricsSnapshotDto(
+                    activeCheckInsCount = 7,
+                    occupiedLockersCount = 7,
+                    totalLockersCount = 25,
+                    openShiftId = "shift-1",
+                    liveShiftCashToman = 1_700_000L,
+                    liveShiftRevenueToman = 3_500_000L,
+                    lowStockCount = 2,
+                    expiringSubsCount = 3,
+                ),
+                todayRevenueToman = 3_500_000L,
+                todaySubscriptionRevenueToman = 2_000_000L,
+                todayPosRevenueToman = 1_500_000L,
+                todayPosGrossProfitToman = 500_000L,
+                todayWalletTopUpToman = 400_000L,
+                todayExpensesToman = 150_000L,
+                revenueByChannel = mapOf(PaymentChannel.POS_CARD to 2_500_000L, PaymentChannel.CASH to 1_000_000L),
+                generatedAtMs = 6000L,
+            )
+            db.dashboardDao().upsert(dashboard.toEntity(json))
+            val loadedDash = db.dashboardDao().getLatest()?.toDomain(json)
+            assertNotNull(loadedDash)
+            assertEquals(dashboard, loadedDash)
         } finally {
             db.close()
             tempDir.deleteRecursively()

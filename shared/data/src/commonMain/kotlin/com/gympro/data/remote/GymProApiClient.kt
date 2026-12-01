@@ -4,9 +4,13 @@ import com.gympro.data.storage.AppConfigStore
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.ApiErrorResponse
+import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
+import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.CheckInResultDto
+import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
+import com.gympro.domain.dto.CreateExpenseRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
@@ -14,18 +18,21 @@ import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
+import com.gympro.domain.dto.ExpiringSubscriptionDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.ItemsResponse
 import com.gympro.domain.dto.LoginRequest
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
+import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PinSwitchRequest
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.RefreshTokenRequest
 import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
@@ -37,7 +44,10 @@ import com.gympro.domain.dto.VoidCheckInRequest
 import com.gympro.domain.dto.VoidInvoiceRequest
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
+import com.gympro.domain.model.AuditLog
+import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.Expense
 import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
@@ -512,6 +522,105 @@ class GymProApiClient(
                 contentType(ContentType.Application.Json)
                 idempotencyKey?.let { header("Idempotency-Key", it) }
                 setBody(request)
+            }
+        }
+
+    // --- Slice 3: Shift Close & History, Expenses, Dashboard, Audit & Backup ---
+
+    suspend fun closeShift(
+        shiftId: String,
+        request: CloseShiftRequest,
+        idempotencyKey: String? = null,
+    ): ShiftDetailDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/shifts/$shiftId/close") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun listShifts(
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): PagedResponse<ShiftSummaryDto> =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/shifts") {
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+            }
+        }
+
+    suspend fun listExpenses(
+        shiftId: String? = null,
+        page: Int = 1,
+        pageSize: Int = 50,
+    ): PagedResponse<Expense> =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/expenses") {
+                shiftId?.takeIf { it.isNotBlank() }?.let { parameter("shiftId", it) }
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+            }
+        }
+
+    suspend fun createExpense(
+        request: CreateExpenseRequest,
+        idempotencyKey: String? = null,
+    ): Expense =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/expenses") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun getDashboardSummary(
+        fromMs: Long? = null,
+        toMs: Long? = null,
+    ): OwnerDashboardDto =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/dashboard/summary") {
+                fromMs?.let { parameter("fromMs", it) }
+                toMs?.let { parameter("toMs", it) }
+            }
+        }
+
+    suspend fun listExpiringSubscriptions(withinDays: Int = 7): List<ExpiringSubscriptionDto> =
+        executeJson<ItemsResponse<ExpiringSubscriptionDto>> {
+            httpClient.get("${baseUrl()}/api/v1/subscriptions/expiring") {
+                parameter("withinDays", withinDays)
+            }
+        }.items
+
+    suspend fun listAuditLogs(
+        page: Int = 1,
+        pageSize: Int = 30,
+        actionType: String? = null,
+        severity: AuditSeverity? = null,
+    ): PagedResponse<AuditLog> =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/audit-logs") {
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+                actionType?.takeIf { it.isNotBlank() }?.let { parameter("actionType", it) }
+                severity?.let { parameter("severity", it.name) }
+            }
+        }
+
+    suspend fun verifyAuditChain(): AuditVerifyResponse =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/audit-logs/verify") {
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+        }
+
+    suspend fun triggerBackup(idempotencyKey: String? = null): BackupResponse =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/admin/backup") {
+                idempotencyKey?.let { header("Idempotency-Key", it) }
             }
         }
 

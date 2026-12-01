@@ -2,22 +2,29 @@ package com.gympro.domain.repository
 
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
+import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
+import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.CheckInResultDto
+import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
+import com.gympro.domain.dto.CreateExpenseRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
 import com.gympro.domain.dto.FreezeSubscriptionRequest
+import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
+import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.ShiftDetailDto
+import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
@@ -27,7 +34,9 @@ import com.gympro.domain.dto.UpdateProductRequest
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
+import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.Expense
 import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
@@ -35,6 +44,7 @@ import com.gympro.domain.model.Locker
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
 import com.gympro.domain.model.WalletLedgerEntry
+import kotlinx.coroutines.flow.Flow
 
 interface AuthRepository {
     suspend fun login(identifier: String, password: String, deviceId: String, deviceName: String): Result<AuthResponse>
@@ -99,9 +109,31 @@ interface PosRepository {
 interface ShiftRepository {
     suspend fun getCurrentShift(): Result<ShiftDetailDto?>
     suspend fun openShift(request: OpenShiftRequest, idempotencyKey: String): Result<ShiftDetailDto>
+    suspend fun closeShift(shiftId: String, request: CloseShiftRequest, idempotencyKey: String): Result<ShiftDetailDto>
+    suspend fun listShifts(page: Int = 1, pageSize: Int = 20): Result<PagedResponse<ShiftSummaryDto>>
     suspend fun getShiftCashLedger(shiftId: String, page: Int = 1, pageSize: Int = 50): Result<PagedResponse<CashLedgerEntry>>
 }
 
+interface ExpenseRepository {
+    suspend fun listExpenses(shiftId: String? = null, page: Int = 1, pageSize: Int = 50): Result<PagedResponse<Expense>>
+    suspend fun createExpense(request: CreateExpenseRequest, idempotencyKey: String): Result<Expense>
+}
+
+interface DashboardRepository {
+    suspend fun getSummary(fromMs: Long? = null, toMs: Long? = null): Result<OwnerDashboardDto>
+    fun observeLiveEvents(): Flow<LiveEventDto>
+}
+
 interface AuditRepository {
-    suspend fun listAuditLogs(page: Int = 1, pageSize: Int = 30): Result<PagedResponse<AuditLog>>
+    suspend fun listAuditLogs(
+        page: Int = 1,
+        pageSize: Int = 30,
+        actionType: String? = null,
+        severity: AuditSeverity? = null,
+    ): Result<PagedResponse<AuditLog>>
+    suspend fun verifyChain(): Result<AuditVerifyResponse>
+}
+
+interface AdminRepository {
+    suspend fun triggerBackup(idempotencyKey: String): Result<BackupResponse>
 }

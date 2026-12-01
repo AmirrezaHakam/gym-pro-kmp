@@ -33,6 +33,7 @@ import com.gympro.server.plugins.AppException
 import com.gympro.server.service.MemberAndPlanService.Companion.toMember
 import com.gympro.server.service.MemberAndPlanService.Companion.toPlan
 import com.gympro.server.service.MemberAndPlanService.Companion.toSubscription
+import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -45,7 +46,9 @@ import java.util.UUID
 
 private const val MS_PER_DAY: Long = 86_400_000L
 
-class SubscriptionService {
+class SubscriptionService(
+    private val broadcaster: LiveMetricsBroadcaster? = null,
+) {
     fun createSubscriptionInTx(
         staffId: String,
         request: CreateSubscriptionRequest,
@@ -320,6 +323,15 @@ class SubscriptionService {
             ),
             payments = paymentModels,
         )
+
+        broadcaster?.emitInvoiceCreated(
+            invoiceId = invoiceId,
+            invoiceNumber = invoiceNumber,
+            invoiceType = InvoiceType.SUBSCRIPTION.name,
+            totalPayableToman = totalPayable,
+            nowMs = nowMs,
+        )
+        broadcaster?.emitSnapshotInTx(nowMs)
 
         return CreateSubscriptionResponse(subscription = subscription, invoice = invoice)
     }

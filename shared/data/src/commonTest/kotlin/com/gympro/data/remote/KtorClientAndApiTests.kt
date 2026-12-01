@@ -3,8 +3,16 @@ package com.gympro.data.remote
 import com.gympro.data.storage.InMemoryAppConfigStore
 import com.gympro.data.storage.InMemoryTokenStore
 import com.gympro.data.storage.TokenSession
+import com.gympro.domain.dto.AuditVerifyResponse
+import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
+import com.gympro.domain.dto.CreateExpenseRequest
 import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.LiveEventDto
+import com.gympro.domain.dto.LiveMetricsSnapshotDto
+import com.gympro.domain.dto.OwnerDashboardDto
+import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PaymentSplitDto
 import com.gympro.domain.dto.PosCheckoutItemRequest
 import com.gympro.domain.dto.PosCheckoutRequest
@@ -13,6 +21,11 @@ import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
+import com.gympro.domain.model.AuditLog
+import com.gympro.domain.model.AuditSeverity
+import com.gympro.domain.model.Expense
+import com.gympro.domain.model.ExpenseCategory
+import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.InvoiceType
@@ -366,5 +379,184 @@ class KtorClientAndApiTests {
         )
         assertEquals(350_000L, topUp.newBalanceToman)
         assertEquals(listOf<String?>("pos-key-1", "pos-key-2", "wallet-key-1"), capturedKeys)
+    }
+
+    @Test
+    fun slice3EndpointsAndLiveSocketUrlHelperWorkCorrectly() = runTest {
+        val tokenStore = InMemoryTokenStore(
+            TokenSession(
+                accessToken = "token-ok",
+                refreshToken = "refresh-ok",
+                expiresAtMs = 9_999_999L,
+                staff = testStaff,
+                deviceId = "dev-1",
+            )
+        )
+        val configStore = InMemoryAppConfigStore(initialBaseUrl = "http://192.168.1.10:8080/", deviceId = "dev-1")
+
+        val mockEngine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/shifts/current/close" -> {
+                    val closed = ShiftDetailDto(
+                        shift = Shift(
+                            id = "shift-1",
+                            title = "شیفت عصر",
+                            openedByStaffId = "staff-1",
+                            closedByStaffId = "staff-1",
+                            status = ShiftStatus.CLOSED,
+                            openedAtMs = 1000L,
+                            closedAtMs = 2000L,
+                            openingCashToman = 500_000L,
+                            expectedCashToman = 1_500_000L,
+                            actualCountedCashToman = 1_450_000L,
+                            discrepancyToman = -50_000L,
+                            notes = "کسری جزئی",
+                        ),
+                        liveExpectedCashToman = 1_500_000L,
+                        paymentBreakdownToman = mapOf(PaymentChannel.CASH to 1_000_000L),
+                    )
+                    respond(
+                        content = json.encodeToString(closed),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                "/api/v1/expenses" -> {
+                    val exp = Expense(
+                        id = "exp-1",
+                        shiftId = "shift-1",
+                        title = "آب معدنی",
+                        category = ExpenseCategory.SUPPLIES_RESTOCK,
+                        amountToman = 120_000L,
+                        paidFrom = ExpensePaidFrom.CASH_DRAWER,
+                        staffId = "staff-1",
+                        createdAtMs = 3000L,
+                    )
+                    respond(
+                        content = json.encodeToString(exp),
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                "/api/v1/dashboard/summary" -> {
+                    val dash = OwnerDashboardDto(
+                        snapshot = LiveMetricsSnapshotDto(
+                            activeCheckInsCount = 4,
+                            occupiedLockersCount = 4,
+                            totalLockersCount = 20,
+                            openShiftId = "shift-1",
+                            liveShiftCashToman = 1_500_000L,
+                            liveShiftRevenueToman = 3_200_000L,
+                            lowStockCount = 1,
+                            expiringSubsCount = 2,
+                        ),
+                        todayRevenueToman = 3_200_000L,
+                        todaySubscriptionRevenueToman = 2_000_000L,
+                        todayPosRevenueToman = 1_200_000L,
+                        todayPosGrossProfitToman = 400_000L,
+                        todayWalletTopUpToman = 300_000L,
+                        todayExpensesToman = 120_000L,
+                        revenueByChannel = mapOf(PaymentChannel.CASH to 1_000_000L),
+                        generatedAtMs = 4000L,
+                    )
+                    respond(
+                        content = json.encodeToString(dash),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                "/api/v1/audit-logs" -> {
+                    val paged = PagedResponse(
+                        items = listOf(
+                            AuditLog(
+                                id = "aud-1",
+                                sequenceNumber = 1L,
+                                timestampMs = 1000L,
+                                staffId = "staff-1",
+                                staffName = "علی رضایی",
+                                actionType = "SHIFT_CLOSED",
+                                severity = AuditSeverity.WARNING,
+                                entityType = "Shift",
+                                entityId = "shift-1",
+                                description = "بستن شیفت",
+                                metadataJson = "{}",
+                                previousHash = "GENESIS",
+                                currentHash = "abc123",
+                            )
+                        ),
+                        page = 1,
+                        pageSize = 30,
+                        totalCount = 1L,
+                    )
+                    respond(
+                        content = json.encodeToString(paged),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                "/api/v1/audit-logs/verify" -> {
+                    respond(
+                        content = json.encodeToString(
+                            AuditVerifyResponse(valid = true, totalRecords = 12L, brokenAtSequence = null, message = "ok")
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                "/api/v1/admin/backup" -> {
+                    respond(
+                        content = json.encodeToString(
+                            BackupResponse(filename = "gympro-backup-1.db", sizeBytes = 65_536L, createdAtMs = 5000L)
+                        ),
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }
+
+        val client = HttpClientFactory.create(mockEngine, tokenStore, configStore, json)
+        val api = GymProApiClient(client, configStore, json)
+
+        val closed = api.closeShift("current", CloseShiftRequest(1_450_000L, "کسری جزئی"), idempotencyKey = "close-1")
+        assertEquals(ShiftStatus.CLOSED, closed.shift.status)
+        assertEquals(-50_000L, closed.shift.discrepancyToman)
+
+        val expense = api.createExpense(
+            CreateExpenseRequest("آب معدنی", ExpenseCategory.SUPPLIES_RESTOCK, 120_000L, ExpensePaidFrom.CASH_DRAWER),
+            idempotencyKey = "exp-key-1",
+        )
+        assertEquals(120_000L, expense.amountToman)
+
+        val summary = api.getDashboardSummary()
+        assertEquals(4, summary.snapshot.activeCheckInsCount)
+        assertEquals(400_000L, summary.todayPosGrossProfitToman)
+
+        val logs = api.listAuditLogs(severity = AuditSeverity.WARNING)
+        assertEquals(1, logs.items.size)
+
+        val verify = api.verifyAuditChain()
+        assertTrue(verify.valid)
+        assertEquals(12L, verify.totalRecords)
+
+        val backup = api.triggerBackup(idempotencyKey = "bkp-1")
+        assertEquals("gympro-backup-1.db", backup.filename)
+
+        assertEquals(
+            "ws://192.168.1.10:8080/ws/v1/live",
+            LiveMetricsSocketClient.buildLiveWebSocketUrl(configStore.getServerBaseUrl()),
+        )
+        assertEquals(
+            "wss://gym.example.ir/ws/v1/live",
+            LiveMetricsSocketClient.buildLiveWebSocketUrl("https://gym.example.ir/"),
+        )
+        val socketClient = LiveMetricsSocketClient(client, configStore, tokenStore, json)
+        val rawEvent = json.encodeToString(
+            LiveEventDto(eventId = "ev-1", type = "CHECKIN_UPDATED", timestampMs = 100L, payloadJson = "{}")
+        )
+        val parsed = socketClient.parseEvent(rawEvent)
+        assertNotNull(parsed)
+        assertEquals("CHECKIN_UPDATED", parsed.type)
     }
 }
