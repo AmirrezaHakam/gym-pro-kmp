@@ -25,6 +25,7 @@ import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
 import com.gympro.server.service.WalletService
 import com.gympro.server.ws.LiveMetricsBroadcaster
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -39,12 +40,18 @@ import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.jwt.jwt
 import io.ktor.server.auth.parseAuthorizationHeader
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.http.content.staticFiles
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
+import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.path
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondFile
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
@@ -58,6 +65,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
+import java.io.File
 import java.net.URI
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -116,6 +124,10 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     monitor.subscribe(ApplicationStopped) {
         backupScope?.cancel()
         dbHandle.close()
+    }
+
+    install(Compression) {
+        gzip()
     }
 
     install(ContentNegotiation) {
@@ -241,6 +253,50 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             backupService = backupService,
             broadcaster = broadcaster,
         )
+
+        val webDir = config.webDir?.let(::File)
+        val indexFile = webDir?.let { File(it, "index.html") }
+        if (webDir != null && indexFile != null && indexFile.isFile) {
+            staticFiles("/", webDir) {
+                filter { call ->
+                    val path = call.request.path()
+                    path == "/health" ||
+                        path == "/api" ||
+                        path.startsWith("/api/") ||
+                        path == "/ws" ||
+                        path.startsWith("/ws/")
+                }
+                contentType { file ->
+                    if (file.extension.equals("wasm", ignoreCase = true)) {
+                        ContentType("application", "wasm")
+                    } else {
+                        null
+                    }
+                }
+                modify { file, call ->
+                    when (file.name.lowercase()) {
+                        "index.html", "gympro-web.js" -> {
+                            call.response.header(HttpHeaders.CacheControl, "no-cache")
+                        }
+                        else -> if (
+                            file.extension.equals("wasm", ignoreCase = true) ||
+                            file.extension.equals("js", ignoreCase = true)
+                        ) {
+                            call.response.header(HttpHeaders.CacheControl, "public, max-age=31536000, immutable")
+                        }
+                    }
+                }
+                fallback { requestedPath, call ->
+                    val lastSegment = requestedPath.substringAfterLast('/')
+                    if (lastSegment.contains('.')) {
+                        call.respond(HttpStatusCode.NotFound)
+                    } else {
+                        call.response.header(HttpHeaders.CacheControl, "no-cache")
+                        call.respondFile(indexFile)
+                    }
+                }
+            }
+        }
     }
 
     return dbHandle

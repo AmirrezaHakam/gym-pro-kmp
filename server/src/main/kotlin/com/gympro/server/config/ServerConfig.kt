@@ -16,6 +16,8 @@ data class ServerConfig(
     val backupDir: String = System.getenv("GYM_BACKUP_DIR") ?: "./backups",
     val enableBackupScheduler: Boolean = (System.getenv("GYM_BACKUP_SCHEDULER") ?: "true").toBoolean(),
     val corsAllowedOrigins: List<String> = parseOrigins(System.getenv("GYM_CORS_ALLOWED_ORIGINS")),
+    val webDir: String? = System.getenv("GYM_WEB_DIR")?.trim()?.takeIf { it.isNotEmpty() },
+    val demoSeedEnabled: Boolean = (System.getenv("GYM_DEMO_SEED") ?: "false").toBoolean(),
 ) {
     fun isProduction(): Boolean = env.equals("production", ignoreCase = true)
 
