@@ -16,9 +16,10 @@ import com.gympro.domain.model.Member
 import com.gympro.domain.model.Payment
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.Product
+import com.gympro.domain.model.ShiftStatus
+import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntryType
-import com.gympro.server.db.CashLedgerTable
 import com.gympro.server.db.CheckInsTable
 import com.gympro.server.db.InventoryMovementsTable
 import com.gympro.server.db.InvoiceItemsTable
@@ -26,6 +27,7 @@ import com.gympro.server.db.InvoicesTable
 import com.gympro.server.db.MembersTable
 import com.gympro.server.db.PaymentsTable
 import com.gympro.server.db.ProductsTable
+import com.gympro.server.db.ShiftsTable
 import com.gympro.server.db.SubscriptionsTable
 import com.gympro.server.db.WalletLedgerTable
 import com.gympro.server.plugins.AppException
@@ -117,7 +119,7 @@ class PosAndInvoiceService(
 
             resolvedLines += product to qty
             subtotalToman += qty.toLong() * product.salePriceToman
-            totalCogsToman += qty.toLong() * product.wacCostToman
+            totalCogsToman += qty.toLong() * (product.wacCostToman ?: 0L)
         }
 
         val discount = request.discountToman
@@ -233,6 +235,7 @@ class PosAndInvoiceService(
 
         val invoiceItems = resolvedLines.map { (product, qty) ->
             val newStock = product.stockQty - qty
+            val productWac = product.wacCostToman ?: 0L
             ProductsTable.update({ ProductsTable.id eq product.id }) {
                 it[stockQty] = newStock
                 it[updatedAtMs] = nowMs
@@ -243,9 +246,9 @@ class PosAndInvoiceService(
                 it[productId] = product.id
                 it[movementType] = InventoryMovementType.SALE_OUT.name
                 it[qtyDelta] = -qty
-                it[unitCostToman] = product.wacCostToman
+                it[unitCostToman] = productWac
                 it[resultingStock] = newStock
-                it[resultingWac] = product.wacCostToman
+                it[resultingWac] = productWac
                 it[referenceType] = "INVOICE"
                 it[referenceId] = invoiceId
                 it[note] = "فروش بوفه ($invoiceNumber)"
@@ -263,7 +266,7 @@ class PosAndInvoiceService(
                 it[description] = product.name
                 it[InvoiceItemsTable.qty] = qty
                 it[unitPriceToman] = product.salePriceToman
-                it[unitCostWacToman] = product.wacCostToman
+                it[unitCostWacToman] = productWac
                 it[lineTotalToman] = lineTotal
             }
 
@@ -275,7 +278,7 @@ class PosAndInvoiceService(
                 description = product.name,
                 qty = qty,
                 unitPriceToman = product.salePriceToman,
-                unitCostWacToman = product.wacCostToman,
+                unitCostWacToman = productWac,
                 lineTotalToman = lineTotal,
             )
         }
@@ -292,17 +295,16 @@ class PosAndInvoiceService(
             }
 
             if (split.channel == PaymentChannel.CASH) {
-                CashLedgerTable.insert {
-                    it[id] = UUID.randomUUID().toString()
-                    it[CashLedgerTable.shiftId] = shiftId
-                    it[entryType] = CashLedgerEntryType.POS_CASH_IN.name
-                    it[signedAmountToman] = split.amountToman
-                    it[referenceType] = "INVOICE"
-                    it[referenceId] = invoiceId
-                    it[note] = "فروش بوفه و مکمل ($invoiceNumber)"
-                    it[CashLedgerTable.staffId] = staffId
-                    it[createdAtMs] = nowMs
-                }
+                CashLedgerService.appendInTx(
+                    shiftId = shiftId,
+                    entryType = CashLedgerEntryType.POS_CASH_IN,
+                    signedAmountToman = split.amountToman,
+                    referenceType = "INVOICE",
+                    referenceId = invoiceId,
+                    note = "فروش بوفه و مکمل ($invoiceNumber)",
+                    staffId = staffId,
+                    createdAtMs = nowMs,
+                )
             }
 
             Payment(
@@ -404,13 +406,39 @@ class PosAndInvoiceService(
         shiftId: String?,
         memberId: String?,
         status: InvoiceStatus?,
+        actorRole: StaffRole,
         page: Int,
         pageSize: Int,
     ): PagedResponse<Invoice> = transaction(database) {
+        val requestedShiftId = shiftId?.trim()?.takeIf { it.isNotEmpty() }
+        val effectiveShiftId = if (actorRole == StaffRole.RECEPTIONIST) {
+            val openShiftId = ShiftsTable.selectAll()
+                .where { ShiftsTable.status eq ShiftStatus.OPEN.name }
+                .orderBy(ShiftsTable.openedAtMs, SortOrder.DESC)
+                .limit(1)
+                .firstOrNull()
+                ?.get(ShiftsTable.id)
+            if (requestedShiftId != null && requestedShiftId != openShiftId) {
+                throw AppException(
+                    status = HttpStatusCode.Forbidden,
+                    code = "RBAC_DENIED",
+                    messageFa = "دسترسی به فاکتورهای شیفت‌های بسته فقط برای مدیر مجاز است.",
+                )
+            }
+            openShiftId ?: return@transaction PagedResponse(
+                items = emptyList(),
+                page = page.coerceAtLeast(1),
+                pageSize = pageSize.coerceIn(1, 100),
+                totalCount = 0L,
+            )
+        } else {
+            requestedShiftId
+        }
+
         val allRows = InvoicesTable.selectAll()
             .orderBy(InvoicesTable.createdAtMs, SortOrder.DESC)
             .filter { row ->
-                val matchesShift = shiftId.isNullOrBlank() || row[InvoicesTable.shiftId] == shiftId
+                val matchesShift = effectiveShiftId == null || row[InvoicesTable.shiftId] == effectiveShiftId
                 val matchesMember = memberId.isNullOrBlank() || row[InvoicesTable.memberId] == memberId
                 val matchesStatus = status == null || row[InvoicesTable.status] == status.name
                 matchesShift && matchesMember && matchesStatus
@@ -540,7 +568,7 @@ class PosAndInvoiceService(
                 it[qtyDelta] = item.qty
                 it[unitCostToman] = item.unitCostWacToman
                 it[resultingStock] = restoredStock
-                it[resultingWac] = product.wacCostToman
+                it[resultingWac] = product.wacCostToman ?: 0L
                 it[referenceType] = "INVOICE"
                 it[referenceId] = invoiceId
                 it[note] = "برگشت به انبار بابت ابطال ${existing.invoiceNumber}: $reason"
@@ -566,17 +594,16 @@ class PosAndInvoiceService(
             }
 
             if (p.channel == PaymentChannel.CASH && currentOpenShiftId != null) {
-                CashLedgerTable.insert {
-                    it[id] = UUID.randomUUID().toString()
-                    it[shiftId] = currentOpenShiftId
-                    it[entryType] = CashLedgerEntryType.VOID_CASH_REFUND_OUT.name
-                    it[signedAmountToman] = -p.amountToman
-                    it[referenceType] = "INVOICE"
-                    it[referenceId] = invoiceId
-                    it[note] = "عودت نقدی ابطال فاکتور ${existing.invoiceNumber}: $reason"
-                    it[CashLedgerTable.staffId] = staffId
-                    it[createdAtMs] = nowMs
-                }
+                CashLedgerService.appendInTx(
+                    shiftId = currentOpenShiftId,
+                    entryType = CashLedgerEntryType.VOID_CASH_REFUND_OUT,
+                    signedAmountToman = -p.amountToman,
+                    referenceType = "INVOICE",
+                    referenceId = invoiceId,
+                    note = "عودت نقدی ابطال فاکتور ${existing.invoiceNumber}: $reason",
+                    staffId = staffId,
+                    createdAtMs = nowMs,
+                )
             }
 
             if (p.channel == PaymentChannel.WALLET_DEDUCT || p.channel == PaymentChannel.CREDIT_DEBT) {

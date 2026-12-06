@@ -8,10 +8,12 @@ import com.gympro.data.repository.StaffAdminRepository
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdatePlanRequest
 import com.gympro.domain.model.AuditLog
@@ -26,6 +28,7 @@ import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
 import com.gympro.domain.repository.SubscriptionRepository
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +75,12 @@ data class SettingsUiState(
     val isVerifyingChain: Boolean = false,
     val lastBackup: BackupResponse? = null,
     val isBackingUp: Boolean = false,
+    // System info & password change (v1.0.1)
+    val systemInfo: SystemInfoDto? = null,
+    val showChangePasswordDialog: Boolean = false,
+    val currentPasswordInput: String = "",
+    val newPasswordInput: String = "",
+    val confirmPasswordInput: String = "",
 )
 
 class SettingsViewModel(
@@ -93,6 +102,7 @@ class SettingsViewModel(
             val plansRes = subscriptionRepository.listPlans(activeOnly = false)
             val lockersRes = checkInRepository.listLockers()
             val staffRes = authRepository.listStaff(activeOnly = false)
+            val infoRes = authRepository.getSystemInfo()
             val err = plansRes.exceptionOrNull() ?: lockersRes.exceptionOrNull() ?: staffRes.exceptionOrNull()
 
             _uiState.update { state ->
@@ -100,6 +110,7 @@ class SettingsViewModel(
                     plans = plansRes.getOrDefault(state.plans),
                     lockers = lockersRes.getOrDefault(state.lockers),
                     staffList = staffRes.getOrDefault(state.staffList),
+                    systemInfo = infoRes.getOrNull() ?: state.systemInfo,
                     isLoading = false,
                     errorMessage = err?.toUserMessageFa(),
                 )
@@ -411,6 +422,106 @@ class SettingsViewModel(
                         )
                     }
                     loadAll()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun unlockStaff(staff: StaffSummaryDto) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            staffAdminRepository.unlockStaff(
+                staffId = staff.id,
+                idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+            ).fold(
+                onSuccess = { unlocked ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            successMessage = "قفل حساب ${unlocked.fullName} رفع شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun openChangePasswordDialog() {
+        _uiState.update {
+            it.copy(
+                showChangePasswordDialog = true,
+                currentPasswordInput = "",
+                newPasswordInput = "",
+                confirmPasswordInput = "",
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun dismissChangePasswordDialog() {
+        _uiState.update { it.copy(showChangePasswordDialog = false) }
+    }
+
+    fun updateChangePasswordForm(
+        current: String? = null,
+        newPass: String? = null,
+        confirm: String? = null,
+    ) {
+        _uiState.update {
+            it.copy(
+                currentPasswordInput = current ?: it.currentPasswordInput,
+                newPasswordInput = newPass ?: it.newPasswordInput,
+                confirmPasswordInput = confirm ?: it.confirmPasswordInput,
+            )
+        }
+    }
+
+    fun submitChangePassword() {
+        val state = _uiState.value
+        if (state.currentPasswordInput.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "رمز عبور فعلی را وارد کنید.") }
+            return
+        }
+        if (!IranianInputValidator.isStrongPassword(state.newPasswordInput)) {
+            _uiState.update {
+                it.copy(errorMessage = "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.")
+            }
+            return
+        }
+        if (state.newPasswordInput != state.confirmPasswordInput) {
+            _uiState.update { it.copy(errorMessage = "تکرار رمز عبور با رمز عبور جدید مطابقت ندارد.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            authRepository.changePassword(
+                ChangePasswordRequest(
+                    currentPassword = state.currentPasswordInput,
+                    newPassword = state.newPasswordInput,
+                )
+            ).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            showChangePasswordDialog = false,
+                            currentPasswordInput = "",
+                            newPasswordInput = "",
+                            confirmPasswordInput = "",
+                            successMessage = "رمز عبور شما با موفقیت تغییر یافت.",
+                        )
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update {

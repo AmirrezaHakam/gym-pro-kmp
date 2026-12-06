@@ -75,6 +75,13 @@ class DomainCalculatorsTest {
         )
         val invalidExpired = assertIs<CheckInValidationResult.Invalid>(expiredCheck)
         assertEquals("SUBSCRIPTION_EXPIRED", invalidExpired.errorCode)
+
+        val futureCheck = SubscriptionValidityCalculator.validateCheckIn(
+            restored,
+            restored.startsAtMs - 1L,
+        )
+        val invalidFuture = assertIs<CheckInValidationResult.Invalid>(futureCheck)
+        assertEquals("SUBSCRIPTION_NOT_STARTED_YET", invalidFuture.errorCode)
     }
 
     @Test
@@ -183,13 +190,17 @@ class DomainCalculatorsTest {
     @Test
     fun `rbac policy enforces owner, manager, and receptionist boundaries`() {
         assertTrue(RbacPolicy.hasPermission(StaffRole.OWNER, Permission.MANAGE_STAFF))
+        assertTrue(RbacPolicy.hasPermission(StaffRole.OWNER, Permission.CLOSE_SHIFT))
         assertFalse(RbacPolicy.hasPermission(StaffRole.OWNER, Permission.PIN_QUICK_SWITCH))
 
         assertTrue(RbacPolicy.hasPermission(StaffRole.MANAGER, Permission.VOID_CHECKIN))
-        assertFalse(RbacPolicy.hasPermission(StaffRole.MANAGER, Permission.VERIFY_AUDIT_CHAIN))
+        assertTrue(RbacPolicy.hasPermission(StaffRole.MANAGER, Permission.CLOSE_SHIFT))
+        assertTrue(RbacPolicy.hasPermission(StaffRole.MANAGER, Permission.VERIFY_AUDIT_CHAIN))
 
         assertTrue(RbacPolicy.hasPermission(StaffRole.RECEPTIONIST, Permission.PERFORM_CHECKIN_AND_FREEZE))
+        assertTrue(RbacPolicy.hasPermission(StaffRole.RECEPTIONIST, Permission.OPEN_SHIFT))
         assertTrue(RbacPolicy.hasPermission(StaffRole.RECEPTIONIST, Permission.PIN_QUICK_SWITCH))
+        assertFalse(RbacPolicy.hasPermission(StaffRole.RECEPTIONIST, Permission.CLOSE_SHIFT))
         assertFalse(RbacPolicy.hasPermission(StaffRole.RECEPTIONIST, Permission.MANAGE_PLANS))
         assertFalse(RbacPolicy.hasPermission(StaffRole.RECEPTIONIST, Permission.VOID_CHECKIN))
     }

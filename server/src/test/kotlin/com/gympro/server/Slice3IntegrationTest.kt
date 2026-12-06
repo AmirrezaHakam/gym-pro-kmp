@@ -477,12 +477,11 @@ class Slice3IntegrationTest {
                     header("Idempotency-Key", UUID.randomUUID().toString())
                 }.status,
             )
-            assertEquals(
-                HttpStatusCode.Forbidden,
-                client.post("/api/v1/audit-logs/verify") {
-                    header(HttpHeaders.Authorization, "Bearer $mgrToken")
-                }.status,
-            )
+            val mgrVerifyResp = client.post("/api/v1/audit-logs/verify") {
+                header(HttpHeaders.Authorization, "Bearer $mgrToken")
+            }
+            assertEquals(HttpStatusCode.OK, mgrVerifyResp.status)
+            assertTrue(mgrVerifyResp.body<AuditVerifyResponse>().valid)
 
             // Seed data for dashboard metrics
             client.post("/api/v1/shifts/open") {

@@ -11,6 +11,7 @@ import com.gympro.app.feature.settings.SettingsViewModel
 import com.gympro.app.feature.shift.ShiftViewModel
 import com.gympro.data.local.GymCacheDatabase
 import com.gympro.data.local.RoomGymLocalCache
+import com.gympro.data.remote.ApiException
 import com.gympro.data.remote.GymProApiClient
 import com.gympro.data.remote.HttpClientFactory
 import com.gympro.data.remote.LiveMetricsSocketClient
@@ -29,6 +30,7 @@ import com.gympro.data.repository.SubscriptionRepositoryImpl
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.data.storage.InMemoryAppConfigStore
 import com.gympro.data.storage.InMemoryTokenStore
+import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreateStaffRequest
@@ -317,7 +319,7 @@ class Slice3LiveSmokeTest {
                 )
 
                 // =========================================================================
-                // Loop 2: Shift Close & Discrepancy Warning (> 50,000 Toman shortage)
+                // Loop 2: Shift Close RBAC + Discrepancy Warning (> 50,000 Toman shortage)
                 // =========================================================================
                 awaitCondition(timeoutMs = 5_000L, description = "Client B ShiftViewModel reflects updated live cash") {
                     shiftVmB.uiState.value.currentShift?.liveExpectedCashToman == expectedDrawerCash &&
@@ -325,23 +327,40 @@ class Slice3LiveSmokeTest {
                 }
 
                 val countedCash = expectedDrawerCash - 75_000L
-                shiftVmB.openCloseShiftDialog()
-                shiftVmB.onCountedCashChange(countedCash.toString())
-                shiftVmB.onCloseShiftNotesChange("کسری آزمایشی ۷۵ هزار تومانی")
-                val closeTriggeredAtMs = System.currentTimeMillis()
-                shiftVmB.submitCloseShift {}
 
-                awaitCondition(timeoutMs = 5_000L, description = "Client B shift closed") {
-                    !shiftVmB.uiState.value.isSubmitting &&
-                        shiftVmB.uiState.value.currentShift == null &&
-                        shiftVmB.uiState.value.successMessage != null
-                }
+                // Receptionist must receive 403 RBAC_DENIED when attempting to close shift
+                val recCloseResult = clientB.shiftRepo.closeShift(
+                    shiftId = openedShift.shift.id,
+                    request = CloseShiftRequest(
+                        actualCountedCashToman = countedCash,
+                        notes = "تلاش غیرمجاز پذیرش",
+                    ),
+                    idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+                )
+                assertTrue(recCloseResult.isFailure, "RECEPTIONIST must not be allowed to close shift")
+                val recCloseEx = recCloseResult.exceptionOrNull() as? ApiException
+                assertNotNull(recCloseEx)
+                assertEquals(403, recCloseEx.httpStatus)
+                assertEquals("RBAC_DENIED", recCloseEx.code)
 
-                // Verify via ShiftViewModel / GET /api/v1/shifts as OWNER
+                // Owner closes the shift with mandatory discrepancy explanation
                 val shiftVmA = clientA.createShiftViewModel()
                 shiftVmA.loadAll(canViewPastShifts = true)
-                awaitCondition(timeoutMs = 5_000L, description = "Client A loads shift history") {
-                    !shiftVmA.uiState.value.isLoading && shiftVmA.uiState.value.shiftHistory.isNotEmpty()
+                awaitCondition(timeoutMs = 5_000L, description = "Client A ShiftViewModel loads open shift") {
+                    !shiftVmA.uiState.value.isLoading &&
+                        shiftVmA.uiState.value.currentShift?.liveExpectedCashToman == expectedDrawerCash
+                }
+                shiftVmA.openCloseShiftDialog()
+                shiftVmA.onCountedCashChange(countedCash.toString())
+                shiftVmA.onCloseShiftNotesChange("کسری آزمایشی ۷۵ هزار تومانی")
+                val closeTriggeredAtMs = System.currentTimeMillis()
+                shiftVmA.submitCloseShift {}
+
+                awaitCondition(timeoutMs = 5_000L, description = "Client A closes shift and reloads shift history") {
+                    !shiftVmA.uiState.value.isSubmitting &&
+                        shiftVmA.uiState.value.currentShift == null &&
+                        shiftVmA.uiState.value.successMessage != null &&
+                        shiftVmA.uiState.value.shiftHistory.isNotEmpty()
                 }
                 val closedSummary = shiftVmA.uiState.value.shiftHistory.first()
                 assertEquals(ShiftStatus.CLOSED, closedSummary.shift.status)

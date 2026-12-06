@@ -12,6 +12,7 @@ object StaffUsersTable : Table("staff_users") {
     val pinHash = text("pin_hash").nullable()
     val allowPinSwitch = integer("allow_pin_switch")
     val isActive = integer("is_active")
+    val mustChangePassword = integer("must_change_password")
     val createdAtMs = long("created_at_ms")
     val updatedAtMs = long("updated_at_ms")
     override val primaryKey = PrimaryKey(id)

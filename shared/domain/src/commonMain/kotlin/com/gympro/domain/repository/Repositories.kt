@@ -5,6 +5,7 @@ import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
@@ -28,6 +29,7 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
 import com.gympro.domain.dto.UpdateProductRequest
@@ -51,6 +53,8 @@ interface AuthRepository {
     suspend fun refresh(refreshToken: String, deviceId: String): Result<RefreshResponse>
     suspend fun pinSwitch(targetStaffId: String, pin: String, deviceId: String): Result<AuthResponse>
     suspend fun listStaff(activeOnly: Boolean = true): Result<List<StaffSummaryDto>>
+    suspend fun changePassword(request: ChangePasswordRequest): Result<StaffSummaryDto>
+    suspend fun getSystemInfo(): Result<SystemInfoDto>
 }
 
 interface MemberRepository {

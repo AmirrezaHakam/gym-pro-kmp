@@ -175,6 +175,7 @@ fun Route.registerSlice2Routes(
             // Invoices & Atomic Void
             route("/invoices") {
                 get {
+                    val staff = call.requireStaff()
                     val shiftId = call.request.queryParameters["shiftId"]
                     val memberId = call.request.queryParameters["memberId"]
                     val statusParam = call.request.queryParameters["status"]?.trim()?.uppercase()
@@ -184,7 +185,7 @@ fun Route.registerSlice2Routes(
                     val pageSize = call.request.queryParameters["pageSize"]?.toIntOrNull() ?: 25
                     call.respond(
                         HttpStatusCode.OK,
-                        posAndInvoiceService.listInvoices(shiftId, memberId, status, page, pageSize),
+                        posAndInvoiceService.listInvoices(shiftId, memberId, status, staff.role, page, pageSize),
                     )
                 }
                 get("/{id}") {

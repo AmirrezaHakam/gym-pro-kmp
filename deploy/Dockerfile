@@ -14,6 +14,7 @@ RUN chown gympro:gympro /opt/gympro/gympro-server-all.jar
 USER gympro:gympro
 
 ENV GYM_ENV=production \
+    GYM_HOST=0.0.0.0 \
     GYM_PORT=8080 \
     GYM_DB_URL=jdbc:sqlite:/data/gym-pro.db \
     GYM_BACKUP_DIR=/data/backups \

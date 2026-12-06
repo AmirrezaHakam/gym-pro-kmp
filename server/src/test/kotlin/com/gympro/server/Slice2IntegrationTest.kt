@@ -49,6 +49,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class Slice2IntegrationTest {
@@ -339,13 +340,13 @@ class Slice2IntegrationTest {
         }
         assertEquals(HttpStatusCode.Forbidden, recAdjust.status)
 
-        // RECEPTIONIST sees products with WAC masked as 0
+        // RECEPTIONIST sees products with WAC and lastCost redacted (null)
         val recProducts = client.get("/api/v1/products") {
             header(HttpHeaders.Authorization, "Bearer $recToken")
         }.also { assertEquals(HttpStatusCode.OK, it.status) }.body<ItemsResponse<Product>>().items
         val maskedProd = recProducts.first { it.id == product.id }
-        assertEquals(0L, maskedProd.wacCostToman)
-        assertEquals(0L, maskedProd.lastCostToman)
+        assertNull(maskedProd.wacCostToman)
+        assertNull(maskedProd.lastCostToman)
 
         // Register member
         val member = client.post("/api/v1/members") {

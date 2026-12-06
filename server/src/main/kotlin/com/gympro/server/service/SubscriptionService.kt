@@ -20,7 +20,6 @@ import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
-import com.gympro.server.db.CashLedgerTable
 import com.gympro.server.db.InvoiceItemsTable
 import com.gympro.server.db.InvoicesTable
 import com.gympro.server.db.MembersTable
@@ -92,6 +91,30 @@ class SubscriptionService(
                 code = "PLAN_INACTIVE",
                 messageFa = "این پلن اشتراک غیرفعال است.",
             )
+        }
+
+        val existingOpenSubs = SubscriptionsTable.selectAll()
+            .where { SubscriptionsTable.memberId eq member.id }
+            .map { it.toSubscription() }
+            .filter { sub ->
+                (sub.status == SubscriptionStatus.ACTIVE || sub.status == SubscriptionStatus.FROZEN) &&
+                    sub.effectiveEndsAtMs > nowMs &&
+                    (sub.remainingSessions == null || sub.remainingSessions!! > 0)
+            }
+
+        val resolvedStartsAtMs = if (existingOpenSubs.isNotEmpty()) {
+            val maxExistingEndMs = existingOpenSubs.maxOf { it.effectiveEndsAtMs }
+            if (request.startsAtMs != null && request.startsAtMs!! < maxExistingEndMs) {
+                throw AppException(
+                    status = HttpStatusCode.Conflict,
+                    code = "OVERLAPPING_SUBSCRIPTION",
+                    messageFa = "عضو دارای اشتراک فعال است و تاریخ شروع جدید با اعتبار فعلی تداخل دارد.",
+                    details = mapOf("existingEffectiveEndsAtMs" to maxExistingEndMs.toString()),
+                )
+            }
+            request.startsAtMs ?: maxExistingEndMs
+        } else {
+            request.startsAtMs ?: nowMs
         }
 
         val subtotal = plan.priceToman
@@ -194,17 +217,16 @@ class SubscriptionService(
             }
 
             if (split.channel == PaymentChannel.CASH) {
-                CashLedgerTable.insert {
-                    it[id] = UUID.randomUUID().toString()
-                    it[CashLedgerTable.shiftId] = shiftId
-                    it[entryType] = CashLedgerEntryType.SUBSCRIPTION_CASH_IN.name
-                    it[signedAmountToman] = split.amountToman
-                    it[referenceType] = "INVOICE"
-                    it[referenceId] = invoiceId
-                    it[note] = "فروش اشتراک ${plan.title} به ${member.fullName}"
-                    it[CashLedgerTable.staffId] = staffId
-                    it[createdAtMs] = nowMs
-                }
+                CashLedgerService.appendInTx(
+                    shiftId = shiftId,
+                    entryType = CashLedgerEntryType.SUBSCRIPTION_CASH_IN,
+                    signedAmountToman = split.amountToman,
+                    referenceType = "INVOICE",
+                    referenceId = invoiceId,
+                    note = "فروش اشتراک ${plan.title} به ${member.fullName}",
+                    staffId = staffId,
+                    createdAtMs = nowMs,
+                )
             }
 
             Payment(
@@ -255,7 +277,7 @@ class SubscriptionService(
         }
 
         // Create subscription
-        val startsAtMs = request.startsAtMs ?: nowMs
+        val startsAtMs = resolvedStartsAtMs
         val endsAtMs = SubscriptionValidityCalculator.computeInitialEndsAtMs(startsAtMs, plan.durationDays)
         val subscriptionId = UUID.randomUUID().toString()
 

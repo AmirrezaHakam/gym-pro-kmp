@@ -52,7 +52,7 @@ class ProductAndInventoryService(private val database: Database) {
                 matchesActive && matchesCat && matchesLowStock && matchesQuery
             }
             .map { p ->
-                if (maskCost) p.copy(wacCostToman = 0L, lastCostToman = 0L) else p
+                if (maskCost) p.copy(wacCostToman = null, lastCostToman = null) else p
             }
     }
 
@@ -224,7 +224,7 @@ class ProductAndInventoryService(private val database: Database) {
 
         val wacResult = WacInventoryCalculator.calculateStockIn(
             currentStock = existing.stockQty,
-            currentWacToman = existing.wacCostToman,
+            currentWacToman = existing.wacCostToman ?: 0L,
             qtyAdded = request.qtyAdded,
             unitPurchaseCostToman = request.unitPurchaseCostToman,
         )
@@ -333,15 +333,16 @@ class ProductAndInventoryService(private val database: Database) {
             it[updatedAtMs] = nowMs
         }
 
+        val existingWac = existing.wacCostToman ?: 0L
         val movementId = UUID.randomUUID().toString()
         InventoryMovementsTable.insert {
             it[id] = movementId
             it[InventoryMovementsTable.productId] = productId
             it[movementType] = request.movementType.name
             it[qtyDelta] = request.qtyDelta
-            it[unitCostToman] = existing.wacCostToman
+            it[unitCostToman] = existingWac
             it[resultingStock] = newStock
-            it[resultingWac] = existing.wacCostToman
+            it[resultingWac] = existingWac
             it[referenceType] = "MANUAL"
             it[referenceId] = movementId
             it[note] = request.note.trim()

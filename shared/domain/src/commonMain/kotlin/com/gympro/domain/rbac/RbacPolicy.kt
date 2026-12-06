@@ -19,7 +19,8 @@ enum class Permission {
     DISABLE_MEMBER,
     RECORD_PAYROLL_EXPENSE,
     RECORD_OPERATIONAL_EXPENSE,
-    OPEN_CLOSE_SHIFT,
+    OPEN_SHIFT,
+    CLOSE_SHIFT,
     MANAGE_MEMBER_BASIC,
     SELL_SUBSCRIPTION_AND_POS,
     PERFORM_CHECKIN_AND_FREEZE,
@@ -29,7 +30,7 @@ enum class Permission {
 object RbacPolicy {
     private val receptionistPermissions: Set<Permission> = setOf(
         Permission.RECORD_OPERATIONAL_EXPENSE,
-        Permission.OPEN_CLOSE_SHIFT,
+        Permission.OPEN_SHIFT,
         Permission.MANAGE_MEMBER_BASIC,
         Permission.SELL_SUBSCRIPTION_AND_POS,
         Permission.PERFORM_CHECKIN_AND_FREEZE,
@@ -37,6 +38,8 @@ object RbacPolicy {
     )
 
     private val managerPermissions: Set<Permission> = receptionistPermissions + setOf(
+        Permission.CLOSE_SHIFT,
+        Permission.VERIFY_AUDIT_CHAIN,
         Permission.VIEW_AUDIT_LOGS,
         Permission.VIEW_DASHBOARD_ANALYTICS,
         Permission.VIEW_PAST_SHIFTS,
@@ -54,7 +57,6 @@ object RbacPolicy {
     private val ownerPermissions: Set<Permission> = (managerPermissions - Permission.PIN_QUICK_SWITCH) + setOf(
         Permission.MANAGE_STAFF,
         Permission.TRIGGER_BACKUP,
-        Permission.VERIFY_AUDIT_CHAIN,
     )
 
     fun permissionsFor(role: StaffRole): Set<Permission> = when (role) {

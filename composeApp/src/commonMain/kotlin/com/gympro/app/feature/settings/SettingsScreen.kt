@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -106,14 +108,34 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("تنظیمات، پرسنل و لاگ حسابرسی", style = MaterialTheme.typography.titleLarge)
-            IconButton(
-                onClick = {
-                    viewModel.loadAll()
-                    if (canViewAuditLogs) viewModel.loadAuditLogs()
-                },
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
+            Column(modifier = Modifier.weight(1f)) {
+                Text("تنظیمات، پرسنل و لاگ حسابرسی", style = MaterialTheme.typography.titleLarge)
+                state.systemInfo?.let { info ->
+                    val demoSuffix = if (info.demoMode) " • نسخه دمو" else ""
+                    Text(
+                        "نسخه سامانه: v${info.version} (${info.buildTimestamp})$demoSuffix",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    onClick = viewModel::openChangePasswordDialog,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Icon(Icons.Default.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("تغییر رمز عبور")
+                }
+                IconButton(
+                    onClick = {
+                        viewModel.loadAll()
+                        if (canViewAuditLogs) viewModel.loadAuditLogs()
+                    },
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
+                }
             }
         }
 
@@ -146,6 +168,7 @@ fun SettingsScreen(
                     state = state,
                     canManageStaff = canManageStaff,
                     onCreateStaff = viewModel::openCreateStaffDialog,
+                    onUnlockStaff = viewModel::unlockStaff,
                 )
                 3 -> AuditAndBackupTab(
                     state = state,
@@ -188,6 +211,15 @@ fun SettingsScreen(
             onFormChange = viewModel::updateStaffForm,
             onDismiss = viewModel::dismissStaffDialog,
             onConfirm = viewModel::createStaff,
+        )
+    }
+
+    if (state.showChangePasswordDialog) {
+        ChangePasswordDialog(
+            state = state,
+            onFormChange = viewModel::updateChangePasswordForm,
+            onDismiss = viewModel::dismissChangePasswordDialog,
+            onConfirm = viewModel::submitChangePassword,
         )
     }
 }
@@ -327,6 +359,7 @@ private fun StaffTab(
     state: SettingsUiState,
     canManageStaff: Boolean,
     onCreateStaff: () -> Unit,
+    onUnlockStaff: (com.gympro.domain.dto.StaffSummaryDto) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (canManageStaff) {
@@ -357,18 +390,32 @@ private fun StaffTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(staff.fullName, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "${staff.username} • ${staff.mobile}",
+                                    if (staff.mobile.isNotBlank()) "${staff.username} • ${staff.mobile}" else staff.username,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 StatusBadge(staff.role.labelFa(), GymColors.PrimaryContainer, GymColors.OnPrimaryContainer)
                                 if (staff.allowPinSwitch) {
                                     StatusBadge("PIN فعال", GymColors.SlateBg, GymColors.SlateFg)
+                                }
+                                if (canManageStaff) {
+                                    OutlinedButton(
+                                        onClick = { onUnlockStaff(staff) },
+                                        enabled = !state.isSaving,
+                                        shape = RoundedCornerShape(8.dp),
+                                    ) {
+                                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("رفع قفل")
+                                    }
                                 }
                             }
                         }
@@ -760,4 +807,61 @@ private fun AuditAndBackupTab(
             }
         }
     }
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    state: SettingsUiState,
+    onFormChange: (current: String?, newPass: String?, confirm: String?) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تغییر رمز عبور") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = state.currentPasswordInput,
+                    onValueChange = { onFormChange(it, null, null) },
+                    label = { Text("رمز عبور فعلی") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.newPasswordInput,
+                    onValueChange = { onFormChange(null, it, null) },
+                    label = { Text("رمز عبور جدید") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.confirmPasswordInput,
+                    onValueChange = { onFormChange(null, null, it) },
+                    label = { Text("تکرار رمز عبور جدید") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, enabled = !state.isSaving) {
+                Text("ذخیره رمز جدید")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("انصراف") }
+        },
+    )
 }

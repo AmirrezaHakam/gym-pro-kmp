@@ -70,20 +70,20 @@ fun Route.registerSlice3Routes(
 
     route("/api/v1") {
         authenticate("auth-jwt") {
-            // Shift Closing & History
+            // Shift Closing & History (OWNER & MANAGER only)
             route("/shifts") {
-                post("/{id}/close") {
-                    val staff = call.requireStaff()
-                    val shiftId = call.parameters["id"]!!
-                    idempotency.executeIdempotent<CloseShiftRequest, _>(
-                        call = call,
-                        staffId = staff.staffId,
-                        successStatus = HttpStatusCode.OK,
-                    ) { req ->
-                        shiftService.closeShiftInTx(staff.staffId, shiftId, req)
-                    }
-                }
                 requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
+                    post("/{id}/close") {
+                        val staff = call.requireStaff()
+                        val shiftId = call.parameters["id"]!!
+                        idempotency.executeIdempotent<CloseShiftRequest, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.OK,
+                        ) { req ->
+                            shiftService.closeShiftInTx(staff.staffId, shiftId, req)
+                        }
+                    }
                     get {
                         val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
                         val pageSize = call.request.queryParameters["pageSize"]?.toIntOrNull() ?: 20
@@ -162,12 +162,6 @@ fun Route.registerSlice3Routes(
                             ),
                         )
                     }
-                }
-            }
-
-            // Owner-only Audit Verification & Online Backup
-            requireRoles(StaffRole.OWNER) {
-                route("/audit-logs") {
                     post("/verify") {
                         call.respond(HttpStatusCode.OK, AuditService.verifyChain(database))
                     }
@@ -175,7 +169,10 @@ fun Route.registerSlice3Routes(
                         call.respond(HttpStatusCode.OK, AuditService.verifyChain(database))
                     }
                 }
+            }
 
+            // Owner-only Online Backup
+            requireRoles(StaffRole.OWNER) {
                 post("/admin/backup") {
                     val staff = call.requireStaff()
                     idempotency.executeIdempotentOutsideTx<Unit, BackupResponse>(

@@ -78,6 +78,7 @@ fun ShiftReconcileScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val canViewPastShifts = RbacPolicy.hasPermission(actorRole, Permission.VIEW_PAST_SHIFTS)
     val canRecordPayroll = RbacPolicy.hasPermission(actorRole, Permission.RECORD_PAYROLL_EXPENSE)
+    val canCloseShift = RbacPolicy.hasPermission(actorRole, Permission.CLOSE_SHIFT)
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabCount = if (canViewPastShifts) 3 else 2
@@ -123,6 +124,7 @@ fun ShiftReconcileScreen(
             when (effectiveTab) {
                 0 -> CashDrawerAndCloseTab(
                     state = state,
+                    canCloseShift = canCloseShift,
                     onOpenShift = onOpenShift,
                     onOpenCloseDialog = viewModel::openCloseShiftDialog,
                 )
@@ -163,6 +165,7 @@ fun ShiftReconcileScreen(
 @Composable
 private fun CashDrawerAndCloseTab(
     state: ShiftUiState,
+    canCloseShift: Boolean,
     onOpenShift: () -> Unit,
     onOpenCloseDialog: () -> Unit,
 ) {
@@ -268,18 +271,26 @@ private fun CashDrawerAndCloseTab(
                         }
                     }
 
-                    Button(
-                        onClick = onOpenCloseDialog,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("شمارش صندوق و بستن شیفت")
+                    if (canCloseShift) {
+                        Button(
+                            onClick = onOpenCloseDialog,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("شمارش صندوق و بستن شیفت")
+                        }
+                    } else {
+                        Text(
+                            text = "بستن شیفت و تسویه نهایی صندوق فقط برای مالک یا مدیر باشگاه مجاز است.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -626,18 +637,35 @@ private fun CloseShiftReconcileDialog(
                     )
                 }
 
+                val requiresNote = discrepancy != 0L
+                val noteMissing = requiresNote && notes.trim().isEmpty()
                 OutlinedTextField(
                     value = notes,
                     onValueChange = onNotesChange,
-                    label = { Text("توضیحات تحویل شیفت (اختیاری)") },
+                    label = {
+                        Text(
+                            if (requiresNote) {
+                                "توضیحات تحویل شیفت (الزامی در صورت مغایرت)"
+                            } else {
+                                "توضیحات تحویل شیفت (اختیاری)"
+                            }
+                        )
+                    },
+                    isError = noteMissing,
+                    supportingText = if (noteMissing) {
+                        { Text("در صورت وجود کسری یا اضافه صندوق، ثبت دلیل الزامی است.") }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
+            val requiresNote = discrepancy != 0L
             Button(
                 onClick = onConfirm,
-                enabled = !isSubmitting && countedInput.toLongOrNull() != null,
+                enabled = !isSubmitting && countedInput.toLongOrNull() != null && (!requiresNote || notes.trim().isNotEmpty()),
             ) {
                 Text("تایید و بستن قطعی شیفت")
             }

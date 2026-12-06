@@ -16,6 +16,7 @@ import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionStatus
+import com.gympro.domain.validation.IranianInputValidator
 import com.gympro.server.db.CheckInsTable
 import com.gympro.server.db.MembersTable
 import com.gympro.server.db.MembershipPlansTable
@@ -24,7 +25,9 @@ import com.gympro.server.plugins.AppException
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -115,14 +118,30 @@ class MemberAndPlanService(private val database: Database) {
 
     fun createMemberInTx(staffId: String, request: CreateMemberRequest): MemberDetailDto {
         val fullName = request.fullName.trim()
-        val mobile = request.mobile.trim()
-        if (fullName.isEmpty() || mobile.isEmpty()) {
+        if (fullName.isEmpty()) {
             throw AppException(
                 status = HttpStatusCode.BadRequest,
                 code = "INVALID_MEMBER_DATA",
-                messageFa = "نام و شماره موبایل عضو الزامی است.",
+                messageFa = "نام عضو الزامی است.",
             )
         }
+        val mobile = IranianInputValidator.normalizeMobileOrNull(request.mobile)
+            ?: throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "INVALID_MOBILE",
+                messageFa = "شماره موبایل معتبر نیست (فرمت صحیح: 09123456789).",
+            )
+        val normalizedEmergencyPhone = request.emergencyContactPhone
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw ->
+                IranianInputValidator.normalizeMobileOrNull(raw)
+                    ?: throw AppException(
+                        status = HttpStatusCode.BadRequest,
+                        code = "INVALID_MOBILE",
+                        messageFa = "شماره تماس اضطراری معتبر نیست (فرمت صحیح: 09123456789).",
+                    )
+            }
         if (request.creditDebtLimitToman < 0L) {
             throw AppException(
                 status = HttpStatusCode.BadRequest,
@@ -155,7 +174,7 @@ class MemberAndPlanService(private val database: Database) {
             it[MembersTable.mobile] = mobile
             it[nationalCode] = request.nationalCode?.trim()
             it[emergencyContactName] = request.emergencyContactName?.trim()
-            it[emergencyContactPhone] = request.emergencyContactPhone?.trim()
+            it[emergencyContactPhone] = normalizedEmergencyPhone
             it[photoPath] = null
             it[notes] = request.notes.trim()
             it[walletBalanceToman] = 0L
@@ -214,13 +233,48 @@ class MemberAndPlanService(private val database: Database) {
             )
         }
 
+        val normalizedMobile = request.mobile?.let { raw ->
+            val valid = IranianInputValidator.normalizeMobileOrNull(raw)
+                ?: throw AppException(
+                    status = HttpStatusCode.BadRequest,
+                    code = "INVALID_MOBILE",
+                    messageFa = "شماره موبایل معتبر نیست (فرمت صحیح: 09123456789).",
+                )
+            val duplicate = MembersTable.selectAll()
+                .where { (MembersTable.mobile eq valid) and (MembersTable.id neq memberId) }
+                .limit(1)
+                .any()
+            if (duplicate) {
+                throw AppException(
+                    status = HttpStatusCode.Conflict,
+                    code = "MEMBER_MOBILE_EXISTS",
+                    messageFa = "عضوی با این شماره موبایل قبلاً ثبت شده است.",
+                )
+            }
+            valid
+        }
+
+        val normalizedEmergencyPhone = request.emergencyContactPhone?.let { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) {
+                ""
+            } else {
+                IranianInputValidator.normalizeMobileOrNull(trimmed)
+                    ?: throw AppException(
+                        status = HttpStatusCode.BadRequest,
+                        code = "INVALID_MOBILE",
+                        messageFa = "شماره تماس اضطراری معتبر نیست (فرمت صحیح: 09123456789).",
+                    )
+            }
+        }
+
         val nowMs = System.currentTimeMillis()
         MembersTable.update({ MembersTable.id eq memberId }) {
             request.fullName?.let { v -> it[fullName] = v.trim() }
-            request.mobile?.let { v -> it[mobile] = v.trim() }
+            normalizedMobile?.let { v -> it[mobile] = v }
             request.nationalCode?.let { v -> it[nationalCode] = v.trim() }
             request.emergencyContactName?.let { v -> it[emergencyContactName] = v.trim() }
-            request.emergencyContactPhone?.let { v -> it[emergencyContactPhone] = v.trim() }
+            normalizedEmergencyPhone?.let { v -> it[emergencyContactPhone] = v.ifEmpty { null } }
             request.notes?.let { v -> it[notes] = v.trim() }
             request.creditDebtLimitToman?.let { v -> it[creditDebtLimitToman] = v }
             request.isActive?.let { v -> it[isActive] = if (v) 1 else 0 }

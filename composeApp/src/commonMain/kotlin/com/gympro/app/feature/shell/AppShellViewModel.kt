@@ -7,10 +7,12 @@ import com.gympro.data.repository.AuthRepositoryImpl
 import com.gympro.data.repository.SessionManager
 import com.gympro.data.repository.SessionState
 import com.gympro.data.storage.IdempotencyKeyGenerator
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.OpenShiftRequest
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.repository.ShiftRepository
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +32,12 @@ data class AppShellUiState(
     val isSubmitting: Boolean = false,
     val dialogError: String? = null,
     val bannerMessage: String? = null,
+    // Mandatory password change
+    val currentPasswordInput: String = "",
+    val newPasswordInput: String = "",
+    val confirmPasswordInput: String = "",
+    val changePasswordError: String? = null,
+    val isChangingPassword: Boolean = false,
 )
 
 class AppShellViewModel(
@@ -192,6 +200,64 @@ class AppShellViewModel(
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(isSubmitting = false, dialogError = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun onCurrentPasswordChange(value: String) {
+        _uiState.update { it.copy(currentPasswordInput = value, changePasswordError = null) }
+    }
+
+    fun onNewPasswordChange(value: String) {
+        _uiState.update { it.copy(newPasswordInput = value, changePasswordError = null) }
+    }
+
+    fun onConfirmPasswordChange(value: String) {
+        _uiState.update { it.copy(confirmPasswordInput = value, changePasswordError = null) }
+    }
+
+    fun submitMandatoryPasswordChange() {
+        val state = _uiState.value
+        if (state.currentPasswordInput.isEmpty()) {
+            _uiState.update { it.copy(changePasswordError = "رمز عبور فعلی را وارد کنید.") }
+            return
+        }
+        if (!IranianInputValidator.isStrongPassword(state.newPasswordInput)) {
+            _uiState.update {
+                it.copy(changePasswordError = "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.")
+            }
+            return
+        }
+        if (state.newPasswordInput != state.confirmPasswordInput) {
+            _uiState.update { it.copy(changePasswordError = "تکرار رمز عبور با رمز عبور جدید مطابقت ندارد.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isChangingPassword = true, changePasswordError = null) }
+            authRepository.changePassword(
+                ChangePasswordRequest(
+                    currentPassword = state.currentPasswordInput,
+                    newPassword = state.newPasswordInput,
+                )
+            ).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isChangingPassword = false,
+                            currentPasswordInput = "",
+                            newPasswordInput = "",
+                            confirmPasswordInput = "",
+                            changePasswordError = null,
+                            bannerMessage = "رمز عبور با موفقیت به‌روزرسانی شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isChangingPassword = false, changePasswordError = err.toUserMessageFa())
                     }
                 },
             )

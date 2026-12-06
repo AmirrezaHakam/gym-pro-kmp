@@ -492,7 +492,7 @@ class PosViewModel(
                 formCategory = product.category,
                 formSalePrice = product.salePriceToman.toString(),
                 formInitialQty = product.stockQty.toString(),
-                formInitialCost = product.wacCostToman.toString(),
+                formInitialCost = (product.wacCostToman ?: 0L).toString(),
                 formMinAlert = product.minStockAlert.toString(),
                 formIsActive = product.isActive,
                 errorMessage = null,
@@ -599,7 +599,7 @@ class PosViewModel(
             it.copy(
                 stockInTarget = product,
                 stockInQtyInput = "",
-                stockInCostInput = if (product.lastCostToman > 0L) product.lastCostToman.toString() else "",
+                stockInCostInput = if ((product.lastCostToman ?: 0L) > 0L) product.lastCostToman.toString() else "",
                 stockInNoteInput = "",
                 errorMessage = null,
             )
@@ -627,7 +627,7 @@ class PosViewModel(
         val cost = state.stockInCostInput.toLongOrNull()?.takeIf { it >= 0L } ?: return null
         return WacInventoryCalculator.calculateStockIn(
             currentStock = p.stockQty,
-            currentWacToman = p.wacCostToman,
+            currentWacToman = p.wacCostToman ?: 0L,
             qtyAdded = qty,
             unitPurchaseCostToman = cost,
         )

@@ -20,7 +20,7 @@ try {
     }
 
     $PackageDir = Join-Path $RepoRoot "build\web-demo-package"
-    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.0.0.zip"
+    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.0.1.zip"
 
     Write-Host "==> 2/3 Assembling $PackageDir ..."
     if (Test-Path $PackageDir) {
@@ -36,6 +36,7 @@ try {
 
     Copy-Item -Path $FatJar -Destination (Join-Path $PackageDir "gympro-server-all.jar") -Force
     Copy-Item -Path (Join-Path $WebDist "*") -Destination $TargetWebDir -Recurse -Force
+    Get-ChildItem -Path $TargetWebDir -Filter "*.map" -Recurse | Remove-Item -Force
 
     $StartBatContent = @'
 @echo off
@@ -52,6 +53,7 @@ if errorlevel 1 (
 
 if not exist "demo-data\backups" mkdir "demo-data\backups"
 
+set "GYM_HOST=127.0.0.1"
 set "GYM_WEB_DIR=web"
 set "GYM_DEMO_SEED=true"
 set "GYM_PORT=8080"
@@ -60,13 +62,13 @@ set "GYM_BACKUP_DIR=./demo-data/backups"
 
 echo.
 echo ============================================================
-echo   GymPro Admin Web Demo
+echo   GymPro Admin Web Demo (v1.0.1)
 echo   URL : http://127.0.0.1:%GYM_PORT%
 echo   Stop: Press Ctrl+C in this window
 echo ============================================================
 echo.
 
-start "" /b powershell -NoProfile -Command "$url='http://127.0.0.1:8080/health'; for($i=0; $i -lt 60; $i++){ try { $r=Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process 'http://127.0.0.1:8080'; break } } catch { Start-Sleep -Milliseconds 500 } }"
+start "" /b powershell -NoProfile -Command "$url='http://127.0.0.1:8080/health'; for($i=0; $i -lt 60; $i++){ try { $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process 'http://127.0.0.1:8080'; break } } catch {}; Start-Sleep -Milliseconds 500 }"
 
 java -jar "%~dp0gympro-server-all.jar"
 popd
@@ -74,58 +76,62 @@ popd
     Set-Content -Path (Join-Path $PackageDir "start-web-demo.bat") -Value $StartBatContent -Encoding ASCII
 
     $DemoCredentialsContent = @'
-GymPro Admin — Web Demo Credentials & Guided Tour
-==================================================
+GymPro Admin — Web Demo Credentials & Guided Tour (v1.0.1)
+===========================================================
 
 Launch:
-  1. Double-click start-web-demo.bat (requires Java 17+ in PATH).
-  2. Wait a few seconds for http://127.0.0.1:8080 to open automatically in your browser.
-  3. Press Ctrl+C in the terminal window to stop the demo server.
+1. Double-click start-web-demo.bat (requires Java 17+ in PATH).
+2. Wait a few seconds for http://127.0.0.1:8080 to open automatically in your browser.
+3. Press Ctrl+C in the terminal window to stop the demo server.
 
 Staff Accounts (seeded automatically on first boot):
-  - OWNER (Full access, Audit verify, Backups, Staff management):
-      Username : owner
-      Password : Owner@1234
+- OWNER (Full access, Audit verify, Backups, Staff management):
+  Username : owner
+  Password : Owner@1234
 
-  - MANAGER (Dashboard, Shifts, Plans, Inventory, Void):
-      Username : manager
-      Password : Manager@1234
-      Quick-Switch PIN : 2222
+- MANAGER (Dashboard, Shifts, Plans, Inventory, Void):
+  Username : manager
+  Password : Manager@1234
+  Quick-Switch PIN : 2222
 
-  - RECEPTIONIST (Check-in/out, Buffet POS, Active shift expenses):
-      Username : reception
-      Password : Recep@1234
-      Quick-Switch PIN : 1234
+- RECEPTIONIST (Check-in/out, Buffet POS, Active shift expenses):
+  Username : reception
+  Password : Recep@1234
+  Quick-Switch PIN : 1234
 
 Pre-Seeded Demo State:
-  - Open Shift: "شیفت عصر" (Opening float 1,000,000 Toman, expected cash 980,000 Toman)
-  - 7 Persian Members (2 checked in using lockers M-01 & M-02, 1 frozen, 2 expiring soon, 1 expired)
-  - 1 Low-Stock Alert ("پروتئین بار شکلاتی", stock 3 / min alert 5)
-  - 1 Split POS Sale (130,000 Cash + 200,000 POS Card) & 1 Cash Expense (150,000 Toman)
+- Open Shift: "شیفت عصر" (Opening float 1,000,000 Toman, expected cash 980,000 Toman)
+- 7 Persian Members (2 checked in using lockers M-01 & M-02, 1 frozen, 2 expiring soon, 1 expired)
+- 1 Low-Stock Alert ("پروتئین بار شکلاتی", stock 3 / min alert 5)
+- 1 Split POS Sale (130,000 Cash + 200,000 POS Card) & 1 Cash Expense (150,000 Toman)
 
 5-Step Guided Tour:
-  1. Dashboard Live Sync:
-     Log in as `owner`, inspect the Owner Live Dashboard (active check-ins = 2,
-     expiring alerts = 2, low-stock alert = 1, expected drawer = 980,000 Toman).
-     Keep this tab open and open a second tab/window logged in as `reception`.
+1. Dashboard Live Sync:
+   Log in as `owner`, inspect the Owner Live Dashboard (active check-ins = 2,
+   expiring alerts = 2, low-stock alert = 1, expected drawer = 980,000 Toman).
+   Keep this tab open and open a second tab/window logged in as `reception`.
 
-  2. Reception Check-In:
-     In Receptionist Check-In, search for a member (e.g. `مهرداد کاظمی`), assign an available
-     locker (M-03..M-06), and check them in — watch the Owner Dashboard update via WebSocket.
+2. Reception Check-In:
+   In Receptionist Check-In, search for a member (e.g. `مهرداد کاظمی`), assign an available
+   locker (M-03..M-06), and check them in — watch the Owner Dashboard update via WebSocket.
 
-  3. Supplement POS + Atomic Void:
-     In Buffet POS, sell a drink or protein shake (e.g. cash or wallet deduct for `مهرداد کاظمی`),
-     then switch to Manager/Owner or Invoices to void it and confirm stock & cash ledger reverse.
+3. Supplement POS + Atomic Void:
+   In Buffet POS, sell a drink or protein shake (e.g. cash or wallet deduct for `مهرداد کاظمی`),
+   then switch to Manager/Owner or Invoices to void it and confirm stock & cash ledger reverse.
 
-  4. Shift Close & Reconciliation:
-     Go to Shift Reconciliation, inspect the Cash Ledger breakdown (opening float, cash in,
-     cash expense out), enter actual counted cash, and close the shift.
+4. Shift Close & Reconciliation:
+   Go to Shift Reconciliation, inspect the Cash Ledger breakdown (opening float, cash in,
+   cash expense out), enter actual counted cash, and close the shift.
 
-  5. Tamper-Evident Audit Chain Verify:
-     Open Audit Logs as `owner` and click "بررسی سلامت زنجیره" (Verify Chain) to confirm
-     every seeded and interactive transaction passes SHA-256 hash-chain verification (`valid = true`).
+5. Tamper-Evident Audit Chain Verify:
+   Open Audit Logs as `owner` and click "بررسی سلامت زنجیره" (Verify Chain) to confirm
+   every seeded and interactive transaction passes SHA-256 hash-chain verification (`valid = true`).
 '@
-    Set-Content -Path (Join-Path $PackageDir "DEMO-CREDENTIALS.txt") -Value $DemoCredentialsContent -Encoding UTF8
+    [System.IO.File]::WriteAllText(
+        (Join-Path $PackageDir "DEMO-CREDENTIALS.txt"),
+        $DemoCredentialsContent,
+        [System.Text.UTF8Encoding]::new($true)
+    )
 
     Write-Host "==> 3/3 Compressing $PackageDir into $ZipPath ..."
     Compress-Archive -Path $PackageDir -DestinationPath $ZipPath -Force

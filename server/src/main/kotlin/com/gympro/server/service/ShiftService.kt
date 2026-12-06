@@ -79,17 +79,16 @@ class ShiftService(
             it[notes] = ""
         }
 
-        CashLedgerTable.insert {
-            it[id] = UUID.randomUUID().toString()
-            it[CashLedgerTable.shiftId] = shiftId
-            it[entryType] = CashLedgerEntryType.OPENING_FLOAT.name
-            it[signedAmountToman] = request.openingCashToman
-            it[referenceType] = "SHIFT"
-            it[referenceId] = shiftId
-            it[note] = "موجودی اولیه صندوق در شروع شیفت"
-            it[CashLedgerTable.staffId] = staffId
-            it[createdAtMs] = nowMs
-        }
+        CashLedgerService.appendInTx(
+            shiftId = shiftId,
+            entryType = CashLedgerEntryType.OPENING_FLOAT,
+            signedAmountToman = request.openingCashToman,
+            referenceType = "SHIFT",
+            referenceId = shiftId,
+            note = "موجودی اولیه صندوق در شروع شیفت",
+            staffId = staffId,
+            createdAtMs = nowMs,
+        )
 
         AuditService.appendInTx(
             staffId = staffId,
@@ -180,6 +179,14 @@ class ShiftService(
             actualCountedCashToman = request.actualCountedCashToman,
         )
         val cleanedNotes = request.notes.trim()
+        if (reconciliation.discrepancyToman != 0L && cleanedNotes.isEmpty()) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "DISCREPANCY_REASON_REQUIRED",
+                messageFa = "در صورت وجود مغایرت صندوق (کسری یا اضافی)، ثبت دلیل در فیلد توضیحات الزامی است.",
+                details = mapOf("discrepancyToman" to reconciliation.discrepancyToman.toString()),
+            )
+        }
 
         ShiftsTable.update({ ShiftsTable.id eq existingShift.id }) {
             it[closedByStaffId] = staffId

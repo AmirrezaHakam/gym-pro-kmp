@@ -52,6 +52,7 @@ data class StaffSummaryDto(
     val role: StaffRole,
     val allowPinSwitch: Boolean,
     val isActive: Boolean,
+    val mustChangePassword: Boolean = false,
 )
 
 @Serializable
@@ -108,6 +109,19 @@ data class RefreshResponse(
     val accessToken: String,
     val refreshToken: String,
     val expiresAtMs: Long,
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String,
+    val newPassword: String,
+)
+
+@Serializable
+data class SystemInfoDto(
+    val version: String,
+    val buildTimestamp: String,
+    val demoMode: Boolean,
 )
 
 @Serializable

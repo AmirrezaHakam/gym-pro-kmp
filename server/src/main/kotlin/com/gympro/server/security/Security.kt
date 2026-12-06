@@ -83,11 +83,17 @@ class PinRateLimiter(
 ) {
     private val failures = ConcurrentHashMap<String, MutableList<Long>>()
 
-    fun isBlocked(key: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val list = failures[key] ?: return false
+    fun isBlocked(key: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+        remainingBlockSeconds(key, nowMs) > 0L
+
+    fun remainingBlockSeconds(key: String, nowMs: Long = System.currentTimeMillis()): Long {
+        val list = failures[key] ?: return 0L
         synchronized(list) {
             list.removeAll { nowMs - it > windowMs }
-            return list.size >= maxFailures
+            if (list.size < maxFailures) return 0L
+            val oldest = list.minOrNull() ?: return 0L
+            val remainingMs = (oldest + windowMs - nowMs).coerceAtLeast(1_000L)
+            return ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
         }
     }
 
@@ -101,5 +107,17 @@ class PinRateLimiter(
 
     fun clear(key: String) {
         failures.remove(key)
+    }
+
+    fun clearStaffKeys(staffId: String, username: String, mobile: String) {
+        val normalizedUser = username.trim().lowercase()
+        val normalizedMobile = mobile.trim().lowercase()
+        val normalizedId = staffId.trim().lowercase()
+        failures.keys.removeIf { key ->
+            key.startsWith("login:$normalizedUser:") ||
+                key.startsWith("login:$normalizedMobile:") ||
+                key.startsWith("login:$normalizedId:") ||
+                key.endsWith(":$staffId")
+        }
     }
 }

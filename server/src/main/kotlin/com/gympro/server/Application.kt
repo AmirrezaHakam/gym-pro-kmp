@@ -34,6 +34,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ApplicationStopping
+import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -42,6 +43,8 @@ import io.ktor.server.auth.parseAuthorizationHeader
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.staticFiles
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ContentTransformationException
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.compression.gzip
@@ -63,6 +66,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
 import java.io.File
@@ -70,9 +74,21 @@ import java.net.URI
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
+private val SecurityHeadersPlugin = createApplicationPlugin(name = "SecurityHeadersPlugin") {
+    onCall { call ->
+        call.response.header("X-Content-Type-Options", "nosniff")
+        call.response.header("X-Frame-Options", "DENY")
+        call.response.header("Referrer-Policy", "no-referrer")
+        call.response.header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none';",
+        )
+    }
+}
+
 fun main() {
     val config = ServerConfig()
-    embeddedServer(Netty, port = config.port, host = "0.0.0.0") {
+    embeddedServer(Netty, port = config.port, host = config.host) {
         gymProModule(config)
     }.start(wait = true)
 }
@@ -145,6 +161,8 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
         level = Level.INFO
     }
 
+    install(SecurityHeadersPlugin)
+
     install(CORS) {
         allowMethod(HttpMethod.Options)
         allowMethod(HttpMethod.Get)
@@ -155,7 +173,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
         allowHeader("Idempotency-Key")
-        if (config.isProduction()) {
+        if (config.corsAllowedOrigins.isNotEmpty()) {
             config.corsAllowedOrigins.forEach { rawOrigin ->
                 if (rawOrigin.contains("://")) {
                     val uri = URI(rawOrigin)
@@ -164,17 +182,59 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
                         allowHost(hostWithPort, schemes = listOf(uri.scheme))
                     }
                 } else {
-                    allowHost(rawOrigin, schemes = listOf("https"))
+                    val schemes = if (config.isProduction()) listOf("https") else listOf("http", "https")
+                    allowHost(rawOrigin, schemes = schemes)
                 }
             }
-        } else {
-            anyHost()
+        } else if (!config.isProduction() && config.webDir == null) {
+            allowOrigins { origin ->
+                val parsed = runCatching { URI(origin) }.getOrNull()
+                val schemeOk = parsed?.scheme == "http" || parsed?.scheme == "https"
+                val host = parsed?.host
+                schemeOk && (host == "localhost" || host == "127.0.0.1")
+            }
         }
     }
 
     install(StatusPages) {
         exception<AppException> { call, cause ->
+            cause.details["retryAfterSeconds"]?.let { retryAfter ->
+                call.response.header(HttpHeaders.RetryAfter, retryAfter)
+            }
             call.respond(cause.status, cause.toResponse())
+        }
+        exception<BadRequestException> { call, _ ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiErrorResponse(
+                    ApiErrorDetail(
+                        code = "VALIDATION_ERROR",
+                        messageFa = "ساختار یا مقادیر درخواست نامعتبر است.",
+                    )
+                ),
+            )
+        }
+        exception<ContentTransformationException> { call, _ ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiErrorResponse(
+                    ApiErrorDetail(
+                        code = "VALIDATION_ERROR",
+                        messageFa = "ساختار بدنه درخواست نامعتبر است.",
+                    )
+                ),
+            )
+        }
+        exception<SerializationException> { call, _ ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiErrorResponse(
+                    ApiErrorDetail(
+                        code = "VALIDATION_ERROR",
+                        messageFa = "قالب JSON درخواست نامعتبر است.",
+                    )
+                ),
+            )
         }
         exception<IllegalArgumentException> { call, cause ->
             call.respond(
@@ -229,6 +289,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
 
     routing {
         registerSlice1Routes(
+            config = config,
             dbHandle = dbHandle,
             idempotency = idempotencyService,
             authService = authService,

@@ -208,17 +208,24 @@ class CheckInAndLockerService(
                 .firstOrNull()
                 ?.toSubscription()
         } else {
-            SubscriptionsTable.selectAll()
+            val memberSubs = SubscriptionsTable.selectAll()
                 .where { SubscriptionsTable.memberId eq member.id }
-                .orderBy(SubscriptionsTable.createdAtMs, SortOrder.DESC)
+                .orderBy(SubscriptionsTable.startsAtMs, SortOrder.ASC)
                 .map { it.toSubscription() }
-                .firstOrNull { it.status == SubscriptionStatus.ACTIVE || it.status == SubscriptionStatus.FROZEN }
-                ?: SubscriptionsTable.selectAll()
-                    .where { SubscriptionsTable.memberId eq member.id }
-                    .orderBy(SubscriptionsTable.createdAtMs, SortOrder.DESC)
-                    .limit(1)
-                    .firstOrNull()
-                    ?.toSubscription()
+
+            memberSubs.firstOrNull { s ->
+                s.status == SubscriptionStatus.ACTIVE &&
+                    s.startsAtMs <= nowMs &&
+                    nowMs <= s.effectiveEndsAtMs &&
+                    (s.remainingSessions == null || s.remainingSessions!! > 0)
+            } ?: memberSubs.firstOrNull { s ->
+                (s.status == SubscriptionStatus.ACTIVE || s.status == SubscriptionStatus.FROZEN) &&
+                    s.startsAtMs <= nowMs &&
+                    nowMs <= s.effectiveEndsAtMs
+            } ?: memberSubs.firstOrNull { s ->
+                (s.status == SubscriptionStatus.ACTIVE || s.status == SubscriptionStatus.FROZEN) &&
+                    s.startsAtMs > nowMs
+            } ?: memberSubs.maxByOrNull { it.createdAtMs }
         } ?: throw AppException(
             status = HttpStatusCode.Conflict,
             code = "NO_ACTIVE_SUBSCRIPTION",

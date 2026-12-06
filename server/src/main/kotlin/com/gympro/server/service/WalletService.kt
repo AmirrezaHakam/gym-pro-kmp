@@ -17,7 +17,6 @@ import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.model.WalletLedgerEntryType
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
-import com.gympro.server.db.CashLedgerTable
 import com.gympro.server.db.InvoiceItemsTable
 import com.gympro.server.db.InvoicesTable
 import com.gympro.server.db.MembersTable
@@ -149,17 +148,16 @@ class WalletService(
         }
 
         if (request.paymentChannel == PaymentChannel.CASH) {
-            CashLedgerTable.insert {
-                it[id] = UUID.randomUUID().toString()
-                it[CashLedgerTable.shiftId] = shiftId
-                it[entryType] = CashLedgerEntryType.WALLET_TOPUP_CASH_IN.name
-                it[signedAmountToman] = request.amountToman
-                it[referenceType] = "INVOICE"
-                it[referenceId] = invoiceId
-                it[note] = "شارژ نقدی کیف پول ${member.fullName}"
-                it[CashLedgerTable.staffId] = staffId
-                it[createdAtMs] = nowMs
-            }
+            CashLedgerService.appendInTx(
+                shiftId = shiftId,
+                entryType = CashLedgerEntryType.WALLET_TOPUP_CASH_IN,
+                signedAmountToman = request.amountToman,
+                referenceType = "INVOICE",
+                referenceId = invoiceId,
+                note = "شارژ نقدی کیف پول ${member.fullName}",
+                staffId = staffId,
+                createdAtMs = nowMs,
+            )
         }
 
         val entries = mutableListOf<WalletLedgerEntry>()

@@ -82,7 +82,7 @@ object SubscriptionValidityCalculator {
             SubscriptionStatus.ACTIVE -> {
                 if (nowMs < subscription.startsAtMs) {
                     CheckInValidationResult.Invalid(
-                        errorCode = "SUBSCRIPTION_NOT_STARTED",
+                        errorCode = "SUBSCRIPTION_NOT_STARTED_YET",
                         messageFa = "تاریخ شروع اشتراک هنوز فرا نرسیده است.",
                     )
                 } else if (nowMs > subscription.effectiveEndsAtMs) {

@@ -84,13 +84,30 @@ class ServerConfigTest {
     }
 
     @Test
+    fun `validateForStartup rejects demoSeedEnabled in production mode and defaults host to loopback`() {
+        val devDefault = ServerConfig(env = "development")
+        assertEquals("127.0.0.1", devDefault.host)
+
+        val prodDemo = ServerConfig(
+            env = "production",
+            jwtSecret = "a-very-strong-production-secret-key-32chars!",
+            seedOwnerPassword = "StrongProdPass!99",
+            demoSeedEnabled = true,
+        )
+        val ex = assertFailsWith<IllegalStateException> {
+            prodDemo.validateForStartup()
+        }
+        assertTrue(ex.message?.contains("GYM_DEMO_SEED") == true)
+    }
+
+    @Test
     fun `validateForStartup passes in production with strong secret and custom password`() {
         val validProd = tempProdConfig()
         validProd.validateForStartup()
     }
 
     @Test
-    fun `health endpoint checks sqlite connectivity and production cors enforces allowed origins`() =
+    fun `health endpoint checks sqlite connectivity, security headers, and strict cors`() =
         testApplication {
             var dbHandleRef: com.gympro.server.db.DatabaseHandle? = null
             application {
@@ -99,7 +116,7 @@ class ServerConfigTest {
                 )
             }
 
-            // Allowed origin receives CORS header
+            // Allowed origin receives CORS header + hardened HTTP security headers
             val allowedResp = client.get("/health") {
                 header(HttpHeaders.Origin, "https://gym.example.com")
             }
@@ -109,6 +126,10 @@ class ServerConfigTest {
                 "https://gym.example.com",
                 allowedResp.headers[HttpHeaders.AccessControlAllowOrigin],
             )
+            assertEquals("nosniff", allowedResp.headers["X-Content-Type-Options"])
+            assertEquals("DENY", allowedResp.headers["X-Frame-Options"])
+            assertEquals("no-referrer", allowedResp.headers["Referrer-Policy"])
+            assertTrue(allowedResp.headers["Content-Security-Policy"]?.contains("'wasm-unsafe-eval'") == true)
 
             // Disallowed origin does not receive Access-Control-Allow-Origin
             val disallowedResp = client.get("/health") {

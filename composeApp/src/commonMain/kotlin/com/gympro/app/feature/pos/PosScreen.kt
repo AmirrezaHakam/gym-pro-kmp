@@ -927,8 +927,17 @@ private fun InventoryManagementPane(
                                     }
                                 }
 
+                                val priceSummary = buildString {
+                                    append("قیمت فروش: ${product.salePriceToman.formatToman()}")
+                                    product.wacCostToman?.let { wac ->
+                                        append("  •  میانگین موزون (WAC): ${wac.formatToman()}")
+                                    }
+                                    product.lastCostToman?.let { last ->
+                                        append("  •  آخرین خرید: ${last.formatToman()}")
+                                    }
+                                }
                                 Text(
-                                    "قیمت فروش: ${product.salePriceToman.formatToman()}  •  میانگین موزون (WAC): ${product.wacCostToman.formatToman()}  •  آخرین خرید: ${product.lastCostToman.formatToman()}",
+                                    priceSummary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
 
@@ -1250,7 +1259,7 @@ private fun StockInDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    "موجودی فعلی: ${product.stockQty} عدد  •  WAC فعلی: ${product.wacCostToman.formatToman()}",
+                    "موجودی فعلی: ${product.stockQty} عدد  •  WAC فعلی: ${product.wacCostToman?.formatToman() ?: "—"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

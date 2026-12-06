@@ -297,6 +297,17 @@ fun MainShell(
             onConfirm = shellViewModel::submitPinSwitch,
         )
     }
+
+    if (staff.mustChangePassword) {
+        MandatoryChangePasswordDialog(
+            state = shellState,
+            onCurrentChange = shellViewModel::onCurrentPasswordChange,
+            onNewChange = shellViewModel::onNewPasswordChange,
+            onConfirmChange = shellViewModel::onConfirmPasswordChange,
+            onSubmit = shellViewModel::submitMandatoryPasswordChange,
+            onLogout = shellViewModel::logout,
+        )
+    }
 }
 
 @Composable
@@ -657,6 +668,70 @@ private fun PinSwitchDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("انصراف") }
+        },
+    )
+}
+
+@Composable
+private fun MandatoryChangePasswordDialog(
+    state: AppShellUiState,
+    onCurrentChange: (String) -> Unit,
+    onNewChange: (String) -> Unit,
+    onConfirmChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("تغییر الزامی رمز عبور") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "برای ادامه کار در محیط تولید، تغییر رمز عبور موقت الزامی است (حداقل ۸ کاراکتر شامل حروف و عدد).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.changePasswordError?.let {
+                    InlineMessageBanner(message = it, isError = true)
+                }
+                OutlinedTextField(
+                    value = state.currentPasswordInput,
+                    onValueChange = onCurrentChange,
+                    label = { Text("رمز عبور فعلی") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.newPasswordInput,
+                    onValueChange = onNewChange,
+                    label = { Text("رمز عبور جدید") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.confirmPasswordInput,
+                    onValueChange = onConfirmChange,
+                    label = { Text("تکرار رمز عبور جدید") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSubmit, enabled = !state.isChangingPassword) {
+                Text("ثبت رمز عبور جدید")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onLogout, enabled = !state.isChangingPassword) {
+                Text("خروج")
+            }
         },
     )
 }

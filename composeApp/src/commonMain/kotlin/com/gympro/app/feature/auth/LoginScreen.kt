@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.theme.GymColors
 
 @Composable
 fun LoginScreen(viewModel: AuthViewModel) {
@@ -101,11 +104,42 @@ fun LoginScreen(viewModel: AuthViewModel) {
                     }
                 }
 
+                if (state.isDemoMode) {
+                    Surface(
+                        color = GymColors.AmberBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "نسخه دمو — صرفاً جهت آزمایش",
+                            color = GymColors.AmberFg,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
                 if (state.errorMessage != null) {
                     InlineMessageBanner(
                         message = state.errorMessage!!,
                         isError = true,
                     )
+                }
+
+                if (state.rateLimitSecondsRemaining > 0) {
+                    Surface(
+                        color = GymColors.RedBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "تلاش مجدد تا ${state.rateLimitSecondsRemaining} ثانیه دیگر",
+                            color = GymColors.RedFg,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -166,7 +200,7 @@ fun LoginScreen(viewModel: AuthViewModel) {
 
                 Button(
                     onClick = viewModel::login,
-                    enabled = !state.isLoading,
+                    enabled = !state.isLoading && state.rateLimitSecondsRemaining == 0,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(10.dp),
                 ) {
@@ -176,6 +210,8 @@ fun LoginScreen(viewModel: AuthViewModel) {
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
+                    } else if (state.rateLimitSecondsRemaining > 0) {
+                        Text("مسدود موقت (${state.rateLimitSecondsRemaining} ثانیه)")
                     } else {
                         Text("ورود به سامانه")
                     }

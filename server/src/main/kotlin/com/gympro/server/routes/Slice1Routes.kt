@@ -1,5 +1,6 @@
 package com.gympro.server.routes
 
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreateMemberRequest
@@ -17,6 +18,7 @@ import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
 import com.gympro.domain.dto.VoidCheckInRequest
 import com.gympro.domain.model.StaffRole
+import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.DatabaseHandle
 import com.gympro.server.plugins.requireRoles
 import com.gympro.server.plugins.requireStaff
@@ -26,6 +28,7 @@ import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.MemberAndPlanService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
+import com.gympro.server.service.SystemInfoService
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
@@ -41,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 fun Route.registerSlice1Routes(
+    config: ServerConfig,
     dbHandle: DatabaseHandle,
     idempotency: IdempotencyService,
     authService: AuthService,
@@ -74,11 +78,17 @@ fun Route.registerSlice1Routes(
     }
 
     route("/api/v1") {
+        // Public System Info
+        get("/system/info") {
+            call.respond(HttpStatusCode.OK, SystemInfoService.getSystemInfo(config))
+        }
+
         // Public Auth
         route("/auth") {
             post("/login") {
                 val req = call.receive<LoginRequest>()
-                call.respond(HttpStatusCode.OK, authService.login(req))
+                val remoteHost = call.request.local.remoteHost
+                call.respond(HttpStatusCode.OK, authService.login(req, remoteHost))
             }
             post("/refresh") {
                 val req = call.receive<RefreshTokenRequest>()
@@ -87,8 +97,13 @@ fun Route.registerSlice1Routes(
         }
 
         authenticate("auth-jwt") {
-            // PIN quick-switch (MANAGER & RECEPTIONIST only)
+            // Password Change (any authenticated staff) & PIN quick-switch (MANAGER & RECEPTIONIST only)
             route("/auth") {
+                post("/change-password") {
+                    val staff = call.requireStaff()
+                    val req = call.receive<ChangePasswordRequest>()
+                    call.respond(HttpStatusCode.OK, authService.changePassword(staff, req))
+                }
                 requireRoles(StaffRole.MANAGER, StaffRole.RECEPTIONIST) {
                     post("/pin-switch") {
                         val staff = call.requireStaff()
@@ -101,8 +116,9 @@ fun Route.registerSlice1Routes(
             // Staff
             route("/staff") {
                 get {
+                    val staff = call.requireStaff()
                     val activeOnly = call.request.queryParameters["activeOnly"]?.toBooleanStrictOrNull() ?: true
-                    call.respond(HttpStatusCode.OK, ItemsResponse(authService.listStaff(activeOnly)))
+                    call.respond(HttpStatusCode.OK, ItemsResponse(authService.listStaff(activeOnly, staff.role)))
                 }
                 requireRoles(StaffRole.OWNER) {
                     post {
@@ -113,6 +129,17 @@ fun Route.registerSlice1Routes(
                             successStatus = HttpStatusCode.Created,
                         ) { req ->
                             authService.createStaff(staff.staffId, req)
+                        }
+                    }
+                    post("/{id}/unlock") {
+                        val staff = call.requireStaff()
+                        val targetId = call.parameters["id"]!!
+                        idempotency.executeIdempotent<Unit, _>(
+                            call = call,
+                            staffId = staff.staffId,
+                            successStatus = HttpStatusCode.OK,
+                        ) {
+                            authService.unlockStaff(staff.staffId, targetId)
                         }
                     }
                 }

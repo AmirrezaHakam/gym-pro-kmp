@@ -36,6 +36,15 @@ class SessionManager(
         _isOffline.value = false
     }
 
+    fun updateStaff(staff: StaffSummaryDto) {
+        tokenStore.loadSession()?.let { existing ->
+            tokenStore.saveSession(existing.copy(staff = staff))
+        }
+        if (_sessionState.value is SessionState.Authenticated) {
+            _sessionState.value = SessionState.Authenticated(staff)
+        }
+    }
+
     fun markOnline() {
         if (_isOffline.value) _isOffline.value = false
     }

@@ -1,3 +1,5 @@
+import java.time.Instant
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
@@ -5,7 +7,7 @@ plugins {
 }
 
 group = "com.gympro.server"
-version = "0.1.0"
+version = "1.0.1"
 
 application {
     mainClass.set("com.gympro.server.ApplicationKt")
@@ -18,6 +20,16 @@ kotlin {
 ktor {
     fatJar {
         archiveFileName.set("gympro-server-all.jar")
+    }
+}
+
+tasks.withType<org.gradle.jvm.tasks.Jar>().configureEach {
+    manifest {
+        attributes(
+            "Implementation-Title" to "GymPro Server",
+            "Implementation-Version" to project.version.toString(),
+            "Build-Timestamp" to Instant.now().toString(),
+        )
     }
 }
 

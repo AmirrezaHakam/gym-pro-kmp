@@ -11,7 +11,6 @@ import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
-import com.gympro.server.db.CashLedgerTable
 import com.gympro.server.db.ExpensesTable
 import com.gympro.server.db.ShiftsTable
 import com.gympro.server.plugins.AppException
@@ -25,6 +24,8 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.util.UUID
+
+private const val RECEPTIONIST_MAX_CASH_EXPENSE_TOMAN = 500_000L
 
 class ExpenseService(
     private val database: Database,
@@ -61,7 +62,34 @@ class ExpenseService(
             )
         }
 
+        if (request.paidFrom == ExpensePaidFrom.CASH_DRAWER &&
+            actorRole == StaffRole.RECEPTIONIST &&
+            request.amountToman > RECEPTIONIST_MAX_CASH_EXPENSE_TOMAN
+        ) {
+            throw AppException(
+                status = HttpStatusCode.Forbidden,
+                code = "RBAC_DENIED",
+                messageFa = "ثبت هزینه نقدی بالای ۵۰۰,۰۰۰ تومان از صندوق فقط برای مالک یا مدیر مجاز است.",
+            )
+        }
+
         val shiftId = ShiftService.requireOpenShiftIdInTx()
+
+        if (request.paidFrom == ExpensePaidFrom.CASH_DRAWER) {
+            val liveExpectedCash = CashLedgerService.expectedCashInDrawerInTx(shiftId)
+            if (request.amountToman > liveExpectedCash) {
+                throw AppException(
+                    status = HttpStatusCode.Conflict,
+                    code = "INSUFFICIENT_DRAWER_CASH",
+                    messageFa = "موجودی نقدی صندوق (${liveExpectedCash} تومان) برای پرداخت این هزینه کافی نیست.",
+                    details = mapOf(
+                        "availableCashToman" to liveExpectedCash.toString(),
+                        "requestedAmountToman" to request.amountToman.toString(),
+                    ),
+                )
+            }
+        }
+
         val nowMs = System.currentTimeMillis()
         val expenseId = UUID.randomUUID().toString()
 
@@ -77,17 +105,16 @@ class ExpenseService(
         }
 
         if (request.paidFrom == ExpensePaidFrom.CASH_DRAWER) {
-            CashLedgerTable.insert {
-                it[id] = UUID.randomUUID().toString()
-                it[CashLedgerTable.shiftId] = shiftId
-                it[entryType] = CashLedgerEntryType.CASH_EXPENSE_OUT.name
-                it[signedAmountToman] = -request.amountToman
-                it[referenceType] = "EXPENSE"
-                it[referenceId] = expenseId
-                it[note] = "هزینه نقدی: $title"
-                it[CashLedgerTable.staffId] = staffId
-                it[createdAtMs] = nowMs
-            }
+            CashLedgerService.appendInTx(
+                shiftId = shiftId,
+                entryType = CashLedgerEntryType.CASH_EXPENSE_OUT,
+                signedAmountToman = -request.amountToman,
+                referenceType = "EXPENSE",
+                referenceId = expenseId,
+                note = "هزینه نقدی: $title",
+                staffId = staffId,
+                createdAtMs = nowMs,
+            )
         }
 
         AuditService.appendInTx(

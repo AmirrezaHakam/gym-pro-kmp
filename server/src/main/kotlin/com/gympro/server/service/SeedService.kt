@@ -18,7 +18,6 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntryType
 import com.gympro.server.config.ServerConfig
-import com.gympro.server.db.CashLedgerTable
 import com.gympro.server.db.CheckInsTable
 import com.gympro.server.db.ExpensesTable
 import com.gympro.server.db.InventoryMovementsTable
@@ -72,6 +71,7 @@ object SeedService {
                     it[pinHash] = null
                     it[allowPinSwitch] = 0
                     it[isActive] = 1
+                    it[mustChangePassword] = if (config.isProduction() && !config.demoSeedEnabled) 1 else 0
                     it[createdAtMs] = nowMs
                     it[updatedAtMs] = nowMs
                 }
@@ -247,17 +247,16 @@ object SeedService {
             it[discrepancyToman] = 0L
             it[notes] = "تسویه کامل صندوق بدون مغایرت"
         }
-        CashLedgerTable.insert {
-            it[id] = UUID.randomUUID().toString()
-            it[shiftId] = closedShiftId
-            it[entryType] = CashLedgerEntryType.OPENING_FLOAT.name
-            it[signedAmountToman] = closedOpeningCash
-            it[referenceType] = "SHIFT"
-            it[referenceId] = closedShiftId
-            it[note] = "موجودی اولیه صندوق در شروع شیفت"
-            it[staffId] = managerId
-            it[createdAtMs] = closedShiftStartMs
-        }
+        CashLedgerService.appendInTx(
+            shiftId = closedShiftId,
+            entryType = CashLedgerEntryType.OPENING_FLOAT,
+            signedAmountToman = closedOpeningCash,
+            referenceType = "SHIFT",
+            referenceId = closedShiftId,
+            note = "موجودی اولیه صندوق در شروع شیفت",
+            staffId = managerId,
+            createdAtMs = closedShiftStartMs,
+        )
         AuditService.appendInTx(
             staffId = managerId,
             actionType = "SHIFT_OPENED",
@@ -457,17 +456,16 @@ object SeedService {
             it[discrepancyToman] = 0L
             it[notes] = ""
         }
-        CashLedgerTable.insert {
-            it[id] = UUID.randomUUID().toString()
-            it[shiftId] = openShiftId
-            it[entryType] = CashLedgerEntryType.OPENING_FLOAT.name
-            it[signedAmountToman] = openFloat
-            it[referenceType] = "SHIFT"
-            it[referenceId] = openShiftId
-            it[note] = "موجودی اولیه صندوق در شروع شیفت"
-            it[staffId] = receptionId
-            it[createdAtMs] = openShiftStartMs
-        }
+        CashLedgerService.appendInTx(
+            shiftId = openShiftId,
+            entryType = CashLedgerEntryType.OPENING_FLOAT,
+            signedAmountToman = openFloat,
+            referenceType = "SHIFT",
+            referenceId = openShiftId,
+            note = "موجودی اولیه صندوق در شروع شیفت",
+            staffId = receptionId,
+            createdAtMs = openShiftStartMs,
+        )
         AuditService.appendInTx(
             staffId = receptionId,
             actionType = "SHIFT_OPENED",
@@ -689,17 +687,16 @@ object SeedService {
             it[isReversal] = 0
             it[createdAtMs] = posSaleMs
         }
-        CashLedgerTable.insert {
-            it[id] = UUID.randomUUID().toString()
-            it[shiftId] = openShiftId
-            it[entryType] = CashLedgerEntryType.POS_CASH_IN.name
-            it[signedAmountToman] = posCash
-            it[referenceType] = "INVOICE"
-            it[referenceId] = posInvoiceId
-            it[note] = "فروش بوفه و مکمل ($posInvoiceNumber)"
-            it[staffId] = receptionId
-            it[createdAtMs] = posSaleMs
-        }
+        CashLedgerService.appendInTx(
+            shiftId = openShiftId,
+            entryType = CashLedgerEntryType.POS_CASH_IN,
+            signedAmountToman = posCash,
+            referenceType = "INVOICE",
+            referenceId = posInvoiceId,
+            note = "فروش بوفه و مکمل ($posInvoiceNumber)",
+            staffId = receptionId,
+            createdAtMs = posSaleMs,
+        )
         AuditService.appendInTx(
             staffId = receptionId,
             actionType = "POS_CHECKOUT",
@@ -725,17 +722,16 @@ object SeedService {
             it[staffId] = receptionId
             it[createdAtMs] = expenseMs
         }
-        CashLedgerTable.insert {
-            it[id] = UUID.randomUUID().toString()
-            it[shiftId] = openShiftId
-            it[entryType] = CashLedgerEntryType.CASH_EXPENSE_OUT.name
-            it[signedAmountToman] = -expenseAmount
-            it[referenceType] = "EXPENSE"
-            it[referenceId] = expenseId
-            it[note] = "هزینه نقدی: $expenseTitle"
-            it[staffId] = receptionId
-            it[createdAtMs] = expenseMs
-        }
+        CashLedgerService.appendInTx(
+            shiftId = openShiftId,
+            entryType = CashLedgerEntryType.CASH_EXPENSE_OUT,
+            signedAmountToman = -expenseAmount,
+            referenceType = "EXPENSE",
+            referenceId = expenseId,
+            note = "هزینه نقدی: $expenseTitle",
+            staffId = receptionId,
+            createdAtMs = expenseMs,
+        )
         AuditService.appendInTx(
             staffId = receptionId,
             actionType = "EXPENSE_RECORDED",
@@ -774,6 +770,7 @@ object SeedService {
             it[pinHash] = PasswordHasher.hash(pin)
             it[allowPinSwitch] = 1
             it[isActive] = 1
+            it[mustChangePassword] = 0
             it[createdAtMs] = nowMs
             it[updatedAtMs] = nowMs
         }
@@ -859,17 +856,16 @@ object SeedService {
             it[PaymentsTable.createdAtMs] = createdAtMs
         }
         if (addCashLedger && channel == PaymentChannel.CASH) {
-            CashLedgerTable.insert {
-                it[id] = UUID.randomUUID().toString()
-                it[CashLedgerTable.shiftId] = shiftId
-                it[entryType] = CashLedgerEntryType.SUBSCRIPTION_CASH_IN.name
-                it[signedAmountToman] = amountToman
-                it[referenceType] = "INVOICE"
-                it[referenceId] = invoiceId
-                it[note] = "فروش اشتراک $planTitle به $memberName"
-                it[CashLedgerTable.staffId] = staffId
-                it[CashLedgerTable.createdAtMs] = createdAtMs
-            }
+            CashLedgerService.appendInTx(
+                shiftId = shiftId,
+                entryType = CashLedgerEntryType.SUBSCRIPTION_CASH_IN,
+                signedAmountToman = amountToman,
+                referenceType = "INVOICE",
+                referenceId = invoiceId,
+                note = "فروش اشتراک $planTitle به $memberName",
+                staffId = staffId,
+                createdAtMs = createdAtMs,
+            )
         }
         return invoiceId
     }

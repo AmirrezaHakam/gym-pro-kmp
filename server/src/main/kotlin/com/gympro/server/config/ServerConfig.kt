@@ -9,6 +9,7 @@ data class ServerConfig(
     val accessTokenTtlMs: Long = 15L * 60L * 1000L, // 15 minutes
     val refreshTokenTtlMs: Long = 30L * 24L * 60L * 60L * 1000L, // 30 days
     val port: Int = System.getenv("GYM_PORT")?.toIntOrNull() ?: 8080,
+    val host: String = System.getenv("GYM_HOST")?.trim()?.takeIf { it.isNotEmpty() } ?: "127.0.0.1",
     val seedEnabled: Boolean = (System.getenv("GYM_SEED_ENABLED") ?: "true").toBoolean(),
     val seedOwnerUsername: String = System.getenv("GYM_SEED_OWNER_USERNAME") ?: "owner",
     val seedOwnerMobile: String = System.getenv("GYM_SEED_OWNER_MOBILE") ?: "09120000001",
@@ -24,6 +25,11 @@ data class ServerConfig(
     fun validateForStartup() {
         if (!isProduction()) return
 
+        if (demoSeedEnabled) {
+            throw IllegalStateException(
+                "Production startup blocked: GYM_DEMO_SEED cannot be enabled in production mode."
+            )
+        }
         if (jwtSecret.isBlank() || jwtSecret == DEV_DEFAULT_JWT_SECRET || jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
             throw IllegalStateException(
                 "Production startup blocked: GYM_JWT_SECRET must be set to a strong non-default secret of at least $MIN_JWT_SECRET_LENGTH characters."

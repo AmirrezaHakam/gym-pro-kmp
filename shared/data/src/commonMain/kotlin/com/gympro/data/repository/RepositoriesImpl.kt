@@ -12,6 +12,7 @@ import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
@@ -40,6 +41,7 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
@@ -78,6 +80,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface StaffAdminRepository {
     suspend fun createStaff(request: CreateStaffRequest, idempotencyKey: String): Result<StaffSummaryDto>
+    suspend fun unlockStaff(staffId: String, idempotencyKey: String): Result<StaffSummaryDto>
     fun logout()
 }
 
@@ -161,6 +164,25 @@ class AuthRepositoryImpl(
     ): Result<StaffSummaryDto> = executeOnline(sessionManager) {
         api.createStaff(request, idempotencyKey)
     }
+
+    override suspend fun unlockStaff(
+        staffId: String,
+        idempotencyKey: String,
+    ): Result<StaffSummaryDto> = executeOnline(sessionManager) {
+        api.unlockStaff(staffId, idempotencyKey)
+    }
+
+    override suspend fun changePassword(request: ChangePasswordRequest): Result<StaffSummaryDto> =
+        executeOnline(sessionManager) {
+            val updated = api.changePassword(request)
+            sessionManager.updateStaff(updated)
+            updated
+        }
+
+    override suspend fun getSystemInfo(): Result<SystemInfoDto> =
+        executeOnline(sessionManager) {
+            api.getSystemInfo()
+        }
 
     override fun logout() {
         httpClient.clearCachedBearerTokens()

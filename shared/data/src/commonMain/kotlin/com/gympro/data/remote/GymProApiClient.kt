@@ -7,6 +7,7 @@ import com.gympro.domain.dto.ApiErrorResponse
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
@@ -36,6 +37,7 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
@@ -127,6 +129,31 @@ class GymProApiClient(
                 contentType(ContentType.Application.Json)
                 idempotencyKey?.let { header("Idempotency-Key", it) }
                 setBody(request)
+            }
+        }
+
+    suspend fun changePassword(request: ChangePasswordRequest): StaffSummaryDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/auth/change-password") {
+                contentType(ContentType.Application.Json)
+                setBody(request)
+            }
+        }
+
+    suspend fun getSystemInfo(): SystemInfoDto =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/system/info")
+        }
+
+    suspend fun unlockStaff(
+        staffId: String,
+        idempotencyKey: String? = null,
+    ): StaffSummaryDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/staff/$staffId/unlock") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody("{}")
             }
         }
 
@@ -667,12 +694,19 @@ class GymProApiClient(
             json.decodeFromString<ApiErrorResponse>(bodyText)
         }.getOrNull()
 
+        val retryAfter = response.headers["Retry-After"]?.trim()?.takeIf { it.isNotEmpty() }
+
         if (parsedError != null) {
+            val details = if (retryAfter != null && "retryAfterSeconds" !in parsedError.error.details) {
+                parsedError.error.details + ("retryAfterSeconds" to retryAfter)
+            } else {
+                parsedError.error.details
+            }
             throw ApiException(
                 httpStatus = response.status.value,
                 code = parsedError.error.code,
                 messageFa = parsedError.error.messageFa,
-                details = parsedError.error.details,
+                details = details,
                 isNetworkError = false,
             )
         }
@@ -681,6 +715,7 @@ class GymProApiClient(
             httpStatus = response.status.value,
             code = "HTTP_${response.status.value}",
             messageFa = "خطای سرور (${response.status.value})",
+            details = if (retryAfter != null) mapOf("retryAfterSeconds" to retryAfter) else emptyMap(),
             isNetworkError = false,
         )
     }

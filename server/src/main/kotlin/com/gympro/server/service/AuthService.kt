@@ -1,6 +1,7 @@
 package com.gympro.server.service
 
 import com.gympro.domain.dto.AuthResponse
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.LoginRequest
 import com.gympro.domain.dto.PinSwitchRequest
@@ -9,6 +10,7 @@ import com.gympro.domain.dto.RefreshTokenRequest
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.StaffRole
+import com.gympro.domain.validation.IranianInputValidator
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.StaffRefreshTokensTable
 import com.gympro.server.db.StaffUsersTable
@@ -23,6 +25,7 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -37,14 +40,17 @@ class AuthService(
     private val jwtService: JwtService,
     private val rateLimiter: PinRateLimiter,
 ) {
-    fun login(request: LoginRequest): AuthResponse {
-        val identifier = request.identifier.trim()
-        val rateKey = "login:$identifier"
-        if (rateLimiter.isBlocked(rateKey)) {
+    fun login(request: LoginRequest, remoteHost: String = ""): AuthResponse {
+        val identifier = IranianInputValidator.normalizeDigits(request.identifier).trim()
+        val deviceScope = request.deviceId.trim().ifEmpty { remoteHost.trim().ifEmpty { "unknown" } }
+        val rateKey = "login:${identifier.lowercase()}:$deviceScope"
+        val remainingSeconds = rateLimiter.remainingBlockSeconds(rateKey)
+        if (remainingSeconds > 0L) {
             throw AppException(
                 status = HttpStatusCode.TooManyRequests,
                 code = "RATE_LIMITED",
-                messageFa = "تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً چند دقیقه صبر کنید.",
+                messageFa = "تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً $remainingSeconds ثانیه دیگر تلاش کنید.",
+                details = mapOf("retryAfterSeconds" to remainingSeconds.toString()),
             )
         }
 
@@ -188,11 +194,13 @@ class AuthService(
 
     fun pinSwitch(currentStaff: AuthenticatedStaff, request: PinSwitchRequest): AuthResponse {
         val rateKey = "pin:${request.deviceId}:${request.targetStaffId}"
-        if (rateLimiter.isBlocked(rateKey)) {
+        val remainingSeconds = rateLimiter.remainingBlockSeconds(rateKey)
+        if (remainingSeconds > 0L) {
             throw AppException(
                 status = HttpStatusCode.TooManyRequests,
                 code = "PIN_RATE_LIMITED",
-                messageFa = "تعداد تلاش‌های پین ناموفق بیش از حد مجاز است.",
+                messageFa = "تعداد تلاش‌های پین ناموفق بیش از حد مجاز است. لطفاً $remainingSeconds ثانیه دیگر تلاش کنید.",
+                details = mapOf("retryAfterSeconds" to remainingSeconds.toString()),
             )
         }
 
@@ -278,19 +286,36 @@ class AuthService(
         )
     }
 
-    fun listStaff(activeOnly: Boolean): List<StaffSummaryDto> = transaction(database) {
+    fun listStaff(
+        activeOnly: Boolean,
+        actorRole: StaffRole = StaffRole.OWNER,
+    ): List<StaffSummaryDto> = transaction(database) {
         val query = if (activeOnly) {
             StaffUsersTable.selectAll().where { StaffUsersTable.isActive eq 1 }
         } else {
             StaffUsersTable.selectAll()
         }
-        query.orderBy(StaffUsersTable.fullName, SortOrder.ASC).map { it.toStaffSummary() }
+        val redactMobile = actorRole == StaffRole.RECEPTIONIST
+        query.orderBy(StaffUsersTable.fullName, SortOrder.ASC).map { row ->
+            row.toStaffSummary(redactMobile = redactMobile)
+        }
     }
 
     fun createStaff(actorStaffId: String, request: CreateStaffRequest): StaffSummaryDto {
         val username = request.username.trim()
-        val mobile = request.mobile.trim()
-        require(username.isNotEmpty() && mobile.isNotEmpty()) { "username and mobile required" }
+        if (username.isEmpty()) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "VALIDATION_ERROR",
+                messageFa = "نام کاربری الزامی است.",
+            )
+        }
+        val mobile = IranianInputValidator.normalizeMobileOrNull(request.mobile)
+            ?: throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "INVALID_MOBILE",
+                messageFa = "شماره موبایل واردشده معتبر نیست (باید ۱۱ رقم و با ۰۹ شروع شود).",
+            )
         val nowMs = System.currentTimeMillis()
         val newId = UUID.randomUUID().toString()
         val allowPin = if (request.role == StaffRole.OWNER) false else request.allowPinSwitch
@@ -318,6 +343,7 @@ class AuthService(
                 it[pinHash] = request.pin?.takeIf { p -> p.isNotBlank() }?.let { p -> PasswordHasher.hash(p) }
                 it[allowPinSwitch] = if (allowPin) 1 else 0
                 it[isActive] = 1
+                it[mustChangePassword] = 0
                 it[createdAtMs] = nowMs
                 it[updatedAtMs] = nowMs
             }
@@ -340,17 +366,115 @@ class AuthService(
                 role = request.role,
                 allowPinSwitch = allowPin,
                 isActive = true,
+                mustChangePassword = false,
             )
         }
     }
 
-    private fun ResultRow.toStaffSummary(): StaffSummaryDto = StaffSummaryDto(
+    fun changePassword(
+        currentStaff: AuthenticatedStaff,
+        request: ChangePasswordRequest,
+    ): StaffSummaryDto {
+        if (!IranianInputValidator.isStrongPassword(request.newPassword)) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "WEAK_PASSWORD",
+                messageFa = "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.",
+            )
+        }
+
+        val nowMs = System.currentTimeMillis()
+        return transaction(database) {
+            val row = StaffUsersTable.selectAll()
+                .where { StaffUsersTable.id eq currentStaff.staffId }
+                .limit(1)
+                .firstOrNull()
+                ?: throw AppException(
+                    status = HttpStatusCode.NotFound,
+                    code = "STAFF_NOT_FOUND",
+                    messageFa = "کاربر یافت نشد.",
+                )
+
+            if (!PasswordHasher.verify(row[StaffUsersTable.passwordHash], request.currentPassword)) {
+                throw AppException(
+                    status = HttpStatusCode.Unauthorized,
+                    code = "INVALID_CREDENTIALS",
+                    messageFa = "رمز عبور فعلی نادرست است.",
+                )
+            }
+
+            StaffUsersTable.update({ StaffUsersTable.id eq currentStaff.staffId }) {
+                it[passwordHash] = PasswordHasher.hash(request.newPassword)
+                it[mustChangePassword] = 0
+                it[updatedAtMs] = nowMs
+            }
+
+            StaffRefreshTokensTable.update({
+                (StaffRefreshTokensTable.staffId eq currentStaff.staffId) and
+                    StaffRefreshTokensTable.revokedAtMs.isNull()
+            }) {
+                it[revokedAtMs] = nowMs
+            }
+
+            AuditService.appendInTx(
+                staffId = currentStaff.staffId,
+                actionType = "PASSWORD_CHANGED",
+                severity = AuditSeverity.INFO,
+                entityType = "STAFF",
+                entityId = currentStaff.staffId,
+                description = "تغییر رمز عبور کاربر ${row[StaffUsersTable.fullName]}",
+                timestampMs = nowMs,
+            )
+
+            StaffUsersTable.selectAll()
+                .where { StaffUsersTable.id eq currentStaff.staffId }
+                .limit(1)
+                .first()
+                .toStaffSummary()
+        }
+    }
+
+    fun unlockStaff(actorStaffId: String, targetStaffId: String): StaffSummaryDto {
+        val nowMs = System.currentTimeMillis()
+        return transaction(database) {
+            val row = StaffUsersTable.selectAll()
+                .where { StaffUsersTable.id eq targetStaffId }
+                .limit(1)
+                .firstOrNull()
+                ?: throw AppException(
+                    status = HttpStatusCode.NotFound,
+                    code = "STAFF_NOT_FOUND",
+                    messageFa = "کاربر مورد نظر یافت نشد.",
+                )
+
+            rateLimiter.clearStaffKeys(
+                staffId = row[StaffUsersTable.id],
+                username = row[StaffUsersTable.username],
+                mobile = row[StaffUsersTable.mobile],
+            )
+
+            AuditService.appendInTx(
+                staffId = actorStaffId,
+                actionType = "STAFF_UNLOCKED",
+                severity = AuditSeverity.WARNING,
+                entityType = "STAFF",
+                entityId = targetStaffId,
+                description = "رفع قفل محدودیت ورود برای ${row[StaffUsersTable.fullName]}",
+                timestampMs = nowMs,
+            )
+
+            row.toStaffSummary()
+        }
+    }
+
+    private fun ResultRow.toStaffSummary(redactMobile: Boolean = false): StaffSummaryDto = StaffSummaryDto(
         id = this[StaffUsersTable.id],
         fullName = this[StaffUsersTable.fullName],
         username = this[StaffUsersTable.username],
-        mobile = this[StaffUsersTable.mobile],
+        mobile = if (redactMobile) "" else this[StaffUsersTable.mobile],
         role = StaffRole.valueOf(this[StaffUsersTable.role]),
         allowPinSwitch = this[StaffUsersTable.allowPinSwitch] == 1,
         isActive = this[StaffUsersTable.isActive] == 1,
+        mustChangePassword = this[StaffUsersTable.mustChangePassword] == 1,
     )
 }
