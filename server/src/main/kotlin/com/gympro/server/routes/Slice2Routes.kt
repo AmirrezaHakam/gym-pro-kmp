@@ -189,8 +189,9 @@ fun Route.registerSlice2Routes(
                     )
                 }
                 get("/{id}") {
+                    val staff = call.requireStaff()
                     val invoiceId = call.parameters["id"]!!
-                    call.respond(HttpStatusCode.OK, posAndInvoiceService.getInvoiceDetail(invoiceId))
+                    call.respond(HttpStatusCode.OK, posAndInvoiceService.getInvoiceDetail(invoiceId, staff.role))
                 }
                 requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
                     post("/{id}/void") {

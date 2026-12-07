@@ -485,8 +485,25 @@ class PosAndInvoiceService(
         )
     }
 
-    fun getInvoiceDetail(invoiceId: String): Invoice = transaction(database) {
-        loadInvoiceInTx(invoiceId)
+    fun getInvoiceDetail(
+        invoiceId: String,
+        actorRole: StaffRole = StaffRole.OWNER,
+    ): Invoice = transaction(database) {
+        val invoice = loadInvoiceInTx(invoiceId)
+        if (actorRole == StaffRole.RECEPTIONIST) {
+            val shiftRow = ShiftsTable.selectAll()
+                .where { ShiftsTable.id eq invoice.shiftId }
+                .limit(1)
+                .firstOrNull()
+            if (shiftRow == null || shiftRow[ShiftsTable.status] != ShiftStatus.OPEN.name) {
+                throw AppException(
+                    status = HttpStatusCode.Forbidden,
+                    code = "RBAC_DENIED",
+                    messageFa = "دسترسی به فاکتورهای شیفت‌های بسته فقط برای مدیر مجاز است.",
+                )
+            }
+        }
+        invoice
     }
 
     fun voidInvoiceInTx(

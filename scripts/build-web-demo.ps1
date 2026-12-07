@@ -75,8 +75,9 @@ popd
 '@
     Set-Content -Path (Join-Path $PackageDir "start-web-demo.bat") -Value $StartBatContent -Encoding ASCII
 
-    $DemoCredentialsContent = @'
-GymPro Admin — Web Demo Credentials & Guided Tour (v1.0.1)
+    # Use pure-ASCII \uXXXX escapes so Windows PowerShell 5.1 never produces UTF-8/CP1252 mojibake
+    $DemoCredentialsTemplate = @'
+GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.0.1)
 ===========================================================
 
 Launch:
@@ -100,9 +101,9 @@ Staff Accounts (seeded automatically on first boot):
   Quick-Switch PIN : 1234
 
 Pre-Seeded Demo State:
-- Open Shift: "شیفت عصر" (Opening float 1,000,000 Toman, expected cash 980,000 Toman)
+- Open Shift: "\u0634\u06CC\u0641\u062A \u0639\u0635\u0631" (Opening float 1,000,000 Toman, expected cash 980,000 Toman)
 - 7 Persian Members (2 checked in using lockers M-01 & M-02, 1 frozen, 2 expiring soon, 1 expired)
-- 1 Low-Stock Alert ("پروتئین بار شکلاتی", stock 3 / min alert 5)
+- 1 Low-Stock Alert ("\u067E\u0631\u0648\u062A\u0626\u06CC\u0646 \u0628\u0627\u0631 \u0634\u06A9\u0644\u0627\u062A\u06CC", stock 3 / min alert 5)
 - 1 Split POS Sale (130,000 Cash + 200,000 POS Card) & 1 Cash Expense (150,000 Toman)
 
 5-Step Guided Tour:
@@ -112,11 +113,11 @@ Pre-Seeded Demo State:
    Keep this tab open and open a second tab/window logged in as `reception`.
 
 2. Reception Check-In:
-   In Receptionist Check-In, search for a member (e.g. `مهرداد کاظمی`), assign an available
-   locker (M-03..M-06), and check them in — watch the Owner Dashboard update via WebSocket.
+   In Receptionist Check-In, search for a member (e.g. `\u0645\u0647\u0631\u062F\u0627\u062F \u06A9\u0627\u0638\u0645\u06CC`), assign an available
+   locker (M-03..M-06), and check them in \u2014 watch the Owner Dashboard update via WebSocket.
 
 3. Supplement POS + Atomic Void:
-   In Buffet POS, sell a drink or protein shake (e.g. cash or wallet deduct for `مهرداد کاظمی`),
+   In Buffet POS, sell a drink or protein shake (e.g. cash or wallet deduct for `\u0645\u0647\u0631\u062F\u0627\u062F \u06A9\u0627\u0638\u0645\u06CC`),
    then switch to Manager/Owner or Invoices to void it and confirm stock & cash ledger reverse.
 
 4. Shift Close & Reconciliation:
@@ -124,17 +125,18 @@ Pre-Seeded Demo State:
    cash expense out), enter actual counted cash, and close the shift.
 
 5. Tamper-Evident Audit Chain Verify:
-   Open Audit Logs as `owner` and click "بررسی سلامت زنجیره" (Verify Chain) to confirm
+   Open Audit Logs as `owner` and click "\u0628\u0631\u0631\u0633\u06CC \u0627\u0635\u0627\u0644\u062A \u0632\u0646\u062C\u06CC\u0631\u0647 SHA-256" (Verify Chain) to confirm
    every seeded and interactive transaction passes SHA-256 hash-chain verification (`valid = true`).
 '@
+    $DemoCredentialsContent = [regex]::Unescape($DemoCredentialsTemplate)
     [System.IO.File]::WriteAllText(
         (Join-Path $PackageDir "DEMO-CREDENTIALS.txt"),
         $DemoCredentialsContent,
         [System.Text.UTF8Encoding]::new($true)
     )
 
-    Write-Host "==> 3/3 Compressing $PackageDir into $ZipPath ..."
-    Compress-Archive -Path $PackageDir -DestinationPath $ZipPath -Force
+    Write-Host "==> 3/3 Compressing $PackageDir contents into $ZipPath ..."
+    Compress-Archive -Path (Join-Path $PackageDir "*") -DestinationPath $ZipPath -Force
 
     $zipInfo = Get-Item $ZipPath
     Write-Host "Done! Created $($zipInfo.FullName) ($($zipInfo.Length) bytes)"

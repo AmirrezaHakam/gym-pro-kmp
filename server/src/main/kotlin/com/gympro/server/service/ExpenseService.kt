@@ -62,17 +62,6 @@ class ExpenseService(
             )
         }
 
-        if (request.paidFrom == ExpensePaidFrom.CASH_DRAWER &&
-            actorRole == StaffRole.RECEPTIONIST &&
-            request.amountToman > RECEPTIONIST_MAX_CASH_EXPENSE_TOMAN
-        ) {
-            throw AppException(
-                status = HttpStatusCode.Forbidden,
-                code = "RBAC_DENIED",
-                messageFa = "ثبت هزینه نقدی بالای ۵۰۰,۰۰۰ تومان از صندوق فقط برای مالک یا مدیر مجاز است.",
-            )
-        }
-
         val shiftId = ShiftService.requireOpenShiftIdInTx()
 
         if (request.paidFrom == ExpensePaidFrom.CASH_DRAWER) {
@@ -86,6 +75,13 @@ class ExpenseService(
                         "availableCashToman" to liveExpectedCash.toString(),
                         "requestedAmountToman" to request.amountToman.toString(),
                     ),
+                )
+            }
+            if (actorRole == StaffRole.RECEPTIONIST && request.amountToman > RECEPTIONIST_MAX_CASH_EXPENSE_TOMAN) {
+                throw AppException(
+                    status = HttpStatusCode.Forbidden,
+                    code = "RBAC_DENIED",
+                    messageFa = "ثبت هزینه نقدی بالای ۵۰۰,۰۰۰ تومان از صندوق فقط برای مالک یا مدیر مجاز است.",
                 )
             }
         }

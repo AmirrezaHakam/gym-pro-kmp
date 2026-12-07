@@ -166,6 +166,23 @@ class HardeningV101IntegrationTest {
             assertEquals(HttpStatusCode.Conflict, overdraftResp.status)
             assertEquals("INSUFFICIENT_DRAWER_CASH", overdraftResp.body<ApiErrorResponse>().error.code)
 
+            // Overdraft rejection even when > 500,000 receptionist cap: 600,000 > 200,000 drawer cash -> 409 INSUFFICIENT_DRAWER_CASH
+            val largeOverdraftResp = client.post("/api/v1/expenses") {
+                header(HttpHeaders.Authorization, "Bearer $recepToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    CreateExpenseRequest(
+                        title = "خرید کلان بیش از موجودی صندوق",
+                        category = ExpenseCategory.SUPPLIES_RESTOCK,
+                        amountToman = 600_000L,
+                        paidFrom = ExpensePaidFrom.CASH_DRAWER,
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.Conflict, largeOverdraftResp.status)
+            assertEquals("INSUFFICIENT_DRAWER_CASH", largeOverdraftResp.body<ApiErrorResponse>().error.code)
+
             // Add cash via wallet top-up (+500,000 -> live expected cash = 700,000)
             val member = client.post("/api/v1/members") {
                 header(HttpHeaders.Authorization, "Bearer $ownerToken")
@@ -569,6 +586,19 @@ class HardeningV101IntegrationTest {
             }
             assertEquals(HttpStatusCode.Forbidden, forbiddenShiftInvoices.status)
             assertEquals("RBAC_DENIED", forbiddenShiftInvoices.body<ApiErrorResponse>().error.code)
+
+            // RECEPTIONIST requesting closed shift invoice detail by ID gets 403 RBAC_DENIED (no IDOR)
+            val forbiddenInvoiceDetail = client.get("/api/v1/invoices/${inv1.id}") {
+                header(HttpHeaders.Authorization, "Bearer $recepToken")
+            }
+            assertEquals(HttpStatusCode.Forbidden, forbiddenInvoiceDetail.status)
+            assertEquals("RBAC_DENIED", forbiddenInvoiceDetail.body<ApiErrorResponse>().error.code)
+
+            // RECEPTIONIST requesting open shift invoice detail by ID succeeds
+            val openInvoiceDetail = client.get("/api/v1/invoices/${inv2.id}") {
+                header(HttpHeaders.Authorization, "Bearer $recepToken")
+            }.also { assertEquals(HttpStatusCode.OK, it.status) }.body<Invoice>()
+            assertEquals(inv2.id, openInvoiceDetail.id)
         }
 
     @Test
