@@ -20,7 +20,7 @@ try {
     }
 
     $PackageDir = Join-Path $RepoRoot "build\web-demo-package"
-    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.0.1.zip"
+    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.0.2.zip"
 
     Write-Host "==> 2/3 Assembling $PackageDir ..."
     if (Test-Path $PackageDir) {
@@ -62,7 +62,7 @@ set "GYM_BACKUP_DIR=./demo-data/backups"
 
 echo.
 echo ============================================================
-echo   GymPro Admin Web Demo (v1.0.1)
+echo   GymPro Admin Web Demo (v1.0.2)
 echo   URL : http://127.0.0.1:%GYM_PORT%
 echo   Stop: Press Ctrl+C in this window
 echo ============================================================
@@ -77,7 +77,7 @@ popd
 
     # Use pure-ASCII \uXXXX escapes so Windows PowerShell 5.1 never produces UTF-8/CP1252 mojibake
     $DemoCredentialsTemplate = @'
-GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.0.1)
+GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.0.2)
 ===========================================================
 
 Launch:

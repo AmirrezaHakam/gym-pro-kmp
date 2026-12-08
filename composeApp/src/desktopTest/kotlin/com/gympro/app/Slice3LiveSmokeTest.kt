@@ -30,6 +30,7 @@ import com.gympro.data.repository.SubscriptionRepositoryImpl
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.data.storage.InMemoryAppConfigStore
 import com.gympro.data.storage.InMemoryTokenStore
+import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateMemberRequest
@@ -112,7 +113,7 @@ private class ClientStack(
     val viewModelStore = ViewModelStore()
 
     fun createDashboardViewModel(): DashboardViewModel = provideVm(DashboardViewModel::class) {
-        DashboardViewModel(dashboardRepo, socketClient)
+        DashboardViewModel(dashboardRepo, socketClient, sessionManager)
     }
 
     fun createShiftViewModel(): ShiftViewModel = provideVm(ShiftViewModel::class) {
@@ -187,12 +188,31 @@ class Slice3LiveSmokeTest {
                 // =========================================================================
                 // Loop 1: Setup & Real WebSocket Live Sync
                 // =========================================================================
-                val ownerAuth = clientA.authRepo.login(
+                val initialPassword = System.getProperty("gympro.e2e.ownerPassword")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "SmokeOwner!2026"
+                var ownerAuth = clientA.authRepo.login(
                     identifier = "owner",
-                    password = "Owner@1234",
+                    password = initialPassword,
                     deviceId = clientA.appConfigStore.getOrCreateDeviceId(),
                     deviceName = clientA.appConfigStore.getDeviceName(),
                 ).getOrThrow()
+                if (ownerAuth.staff.mustChangePassword) {
+                    val rotatedPassword = "SmokeOwnerRotated!2026"
+                    clientA.authRepo.changePassword(
+                        ChangePasswordRequest(
+                            currentPassword = initialPassword,
+                            newPassword = rotatedPassword,
+                        )
+                    ).getOrThrow()
+                    ownerAuth = clientA.authRepo.login(
+                        identifier = "owner",
+                        password = rotatedPassword,
+                        deviceId = clientA.appConfigStore.getOrCreateDeviceId(),
+                        deviceName = clientA.appConfigStore.getDeviceName(),
+                    ).getOrThrow()
+                }
                 assertEquals(StaffRole.OWNER, ownerAuth.staff.role)
 
                 // Create a dedicated Receptionist operator for Client B

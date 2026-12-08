@@ -16,6 +16,7 @@ import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -32,6 +33,7 @@ data class AppShellUiState(
     val isSubmitting: Boolean = false,
     val dialogError: String? = null,
     val bannerMessage: String? = null,
+    val bannerIsError: Boolean = false,
     // Mandatory password change
     val currentPasswordInput: String = "",
     val newPasswordInput: String = "",
@@ -52,7 +54,18 @@ class AppShellViewModel(
     val sessionState: StateFlow<SessionState> = sessionManager.sessionState
     val isOffline: StateFlow<Boolean> = sessionManager.isOffline
 
+    init {
+        viewModelScope.launch {
+            sessionManager.sessionState.collect { state ->
+                if (state is SessionState.Unauthenticated) {
+                    _uiState.value = AppShellUiState()
+                }
+            }
+        }
+    }
+
     fun refreshShift() {
+        if (!sessionManager.hasValidSession()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingShift = true) }
             shiftRepository.getCurrentShift().fold(
@@ -60,8 +73,13 @@ class AppShellViewModel(
                     _uiState.update { it.copy(currentShift = shift, isLoadingShift = false) }
                 },
                 onFailure = { err ->
+                    val showError = sessionManager.hasValidSession()
                     _uiState.update {
-                        it.copy(isLoadingShift = false, bannerMessage = err.toUserMessageFa())
+                        it.copy(
+                            isLoadingShift = false,
+                            bannerMessage = if (showError) err.toUserMessageFa() else null,
+                            bannerIsError = showError,
+                        )
                     }
                 },
             )
@@ -115,6 +133,7 @@ class AppShellViewModel(
                             showOpenShiftDialog = false,
                             isSubmitting = false,
                             bannerMessage = "شیفت «${opened.shift.title}» با موفقیت باز شد.",
+                            bannerIsError = false,
                         )
                     }
                 },
@@ -194,6 +213,7 @@ class AppShellViewModel(
                             pinInput = "",
                             isSubmitting = false,
                             bannerMessage = "اپراتور به ${resp.staff.fullName} تغییر یافت.",
+                            bannerIsError = false,
                         )
                     }
                 },
@@ -252,6 +272,7 @@ class AppShellViewModel(
                             confirmPasswordInput = "",
                             changePasswordError = null,
                             bannerMessage = "رمز عبور با موفقیت به‌روزرسانی شد.",
+                            bannerIsError = false,
                         )
                     }
                 },
@@ -265,7 +286,7 @@ class AppShellViewModel(
     }
 
     fun clearBanner() {
-        _uiState.update { it.copy(bannerMessage = null) }
+        _uiState.update { it.copy(bannerMessage = null, bannerIsError = false) }
     }
 
     fun logout() {

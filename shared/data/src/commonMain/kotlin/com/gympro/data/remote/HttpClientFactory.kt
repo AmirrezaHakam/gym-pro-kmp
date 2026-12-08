@@ -28,6 +28,7 @@ import io.ktor.http.contentType
 import io.ktor.http.encodedPath
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 
 val IdempotencyHeaderPlugin = createClientPlugin("IdempotencyHeaderPlugin") {
@@ -90,10 +91,15 @@ object HttpClientFactory {
                         )
                     }
                     refreshTokens {
-                        val current = tokenStore.loadSession() ?: return@refreshTokens null
+                        val current = tokenStore.loadSession()
+                        if (current == null) {
+                            client.clearCachedBearerTokens()
+                            onSessionInvalidated()
+                            return@refreshTokens null
+                        }
                         val refreshToUse = oldTokens?.refreshToken ?: current.refreshToken
                         val baseUrl = appConfigStore.getServerBaseUrl().trimEnd('/')
-                        val refreshResponse = runCatching {
+                        val refreshResponse = try {
                             client.post("$baseUrl/api/v1/auth/refresh") {
                                 markAsRefreshTokenRequest()
                                 contentType(ContentType.Application.Json)
@@ -104,10 +110,25 @@ object HttpClientFactory {
                                     )
                                 )
                             }
-                        }.getOrNull()
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            null
+                        }
 
-                        if (refreshResponse != null && refreshResponse.status.isSuccess()) {
-                            val refreshed = refreshResponse.body<RefreshResponse>()
+                        val refreshed = if (refreshResponse != null && refreshResponse.status.isSuccess()) {
+                            try {
+                                refreshResponse.body<RefreshResponse>()
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+
+                        if (refreshed != null) {
                             tokenStore.updateTokens(
                                 accessToken = refreshed.accessToken,
                                 refreshToken = refreshed.refreshToken,
@@ -118,16 +139,19 @@ object HttpClientFactory {
                                 refreshToken = refreshed.refreshToken,
                             )
                         } else {
-                            if (refreshResponse != null && refreshResponse.status.value in 400..499) {
-                                tokenStore.clearSession()
-                                onSessionInvalidated()
-                            }
+                            tokenStore.clearSession()
+                            client.clearCachedBearerTokens()
+                            onSessionInvalidated()
                             null
                         }
                     }
                     sendWithoutRequest { request ->
                         val path = request.url.encodedPath
-                        !path.endsWith("/auth/login") && !path.endsWith("/auth/refresh")
+                        val isPublic = path.endsWith("/auth/login") ||
+                            path.endsWith("/auth/refresh") ||
+                            path.endsWith("/system/info") ||
+                            path.endsWith("/health")
+                        !isPublic
                     }
                 }
             }

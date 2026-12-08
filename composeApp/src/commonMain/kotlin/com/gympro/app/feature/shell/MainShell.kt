@@ -135,7 +135,25 @@ fun MainShell(
         mutableStateOf(if (canViewDashboard) MainDestination.DASHBOARD else MainDestination.CHECK_IN)
     }
 
-    LaunchedEffect(staff.id, canViewDashboard) {
+    if (staff.mustChangePassword) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            MandatoryChangePasswordDialog(
+                state = shellState,
+                onCurrentChange = shellViewModel::onCurrentPasswordChange,
+                onNewChange = shellViewModel::onNewPasswordChange,
+                onConfirmChange = shellViewModel::onConfirmPasswordChange,
+                onSubmit = shellViewModel::submitMandatoryPasswordChange,
+                onLogout = shellViewModel::logout,
+            )
+        }
+        return
+    }
+
+    LaunchedEffect(staff.id, staff.mustChangePassword, canViewDashboard) {
         if (!canViewDashboard && selectedDestination == MainDestination.DASHBOARD) {
             selectedDestination = MainDestination.CHECK_IN
         }
@@ -167,7 +185,7 @@ fun MainShell(
                 if (isOffline) OfflineBanner()
                 shellState.bannerMessage?.let { msg ->
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        InlineMessageBanner(message = msg, isError = false, onDismiss = shellViewModel::clearBanner)
+                        InlineMessageBanner(message = msg, isError = shellState.bannerIsError, onDismiss = shellViewModel::clearBanner)
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -230,7 +248,7 @@ fun MainShell(
                         if (isOffline) OfflineBanner()
                         shellState.bannerMessage?.let { msg ->
                             Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                InlineMessageBanner(message = msg, isError = false, onDismiss = shellViewModel::clearBanner)
+                                InlineMessageBanner(message = msg, isError = shellState.bannerIsError, onDismiss = shellViewModel::clearBanner)
                             }
                         }
                         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -295,17 +313,6 @@ fun MainShell(
             onPinChange = shellViewModel::onPinInputChange,
             onDismiss = shellViewModel::dismissPinSwitchDialog,
             onConfirm = shellViewModel::submitPinSwitch,
-        )
-    }
-
-    if (staff.mustChangePassword) {
-        MandatoryChangePasswordDialog(
-            state = shellState,
-            onCurrentChange = shellViewModel::onCurrentPasswordChange,
-            onNewChange = shellViewModel::onNewPasswordChange,
-            onConfirmChange = shellViewModel::onConfirmPasswordChange,
-            onSubmit = shellViewModel::submitMandatoryPasswordChange,
-            onLogout = shellViewModel::logout,
         )
     }
 }
@@ -687,7 +694,7 @@ private fun MandatoryChangePasswordDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "برای ادامه کار در محیط تولید، تغییر رمز عبور موقت الزامی است (حداقل ۸ کاراکتر شامل حروف و عدد).",
+                    "برای ادامه کار، تغییر رمز عبور اولیه الزامی است (حداقل ۸ کاراکتر شامل حروف و عدد).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

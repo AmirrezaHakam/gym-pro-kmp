@@ -15,16 +15,21 @@ sealed interface SessionState {
 class SessionManager(
     private val tokenStore: TokenStore,
 ) {
-    private val _sessionState = MutableStateFlow<SessionState>(
-        tokenStore.loadSession()?.let { SessionState.Authenticated(it.staff) }
-            ?: SessionState.Unauthenticated
-    )
+    private val _sessionState = MutableStateFlow(initialSessionState(tokenStore))
     val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
     private val _isOffline = MutableStateFlow(false)
     val isOffline: StateFlow<Boolean> = _isOffline.asStateFlow()
 
+    fun hasValidSession(): Boolean = tokenStore.loadSession()?.hasUsableTokens() == true
+
     fun onAuthenticated(session: TokenSession) {
+        if (!session.hasUsableTokens()) {
+            tokenStore.clearSession()
+            _sessionState.value = SessionState.Unauthenticated
+            _isOffline.value = false
+            return
+        }
         tokenStore.saveSession(session)
         _sessionState.value = SessionState.Authenticated(session.staff)
         _isOffline.value = false
@@ -56,3 +61,16 @@ class SessionManager(
     fun currentStaff(): StaffSummaryDto? =
         (_sessionState.value as? SessionState.Authenticated)?.staff
 }
+
+private fun initialSessionState(tokenStore: TokenStore): SessionState {
+    val stored = tokenStore.loadSession()
+    return if (stored != null && stored.hasUsableTokens()) {
+        SessionState.Authenticated(stored.staff)
+    } else {
+        if (stored != null) tokenStore.clearSession()
+        SessionState.Unauthenticated
+    }
+}
+
+private fun TokenSession.hasUsableTokens(): Boolean =
+    accessToken.isNotBlank() && refreshToken.isNotBlank() && staff.id.isNotBlank()

@@ -5,6 +5,7 @@ import com.gympro.domain.dto.ApiErrorResponse
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.DatabaseFactory
 import com.gympro.server.db.DatabaseHandle
+import com.gympro.server.db.StaffUsersTable
 import com.gympro.server.plugins.AppException
 import com.gympro.server.routes.registerSlice1Routes
 import com.gympro.server.routes.registerSlice2Routes
@@ -35,11 +36,14 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.application.createApplicationPlugin
+import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.AuthenticationChecked
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.jwt.jwt
 import io.ktor.server.auth.parseAuthorizationHeader
+import io.ktor.server.auth.principal
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.staticFiles
 import io.ktor.server.netty.Netty
@@ -51,6 +55,7 @@ import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -59,6 +64,9 @@ import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
 import io.ktor.server.websocket.timeout
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -287,7 +295,41 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
         }
     }
 
+    val passwordChangeEnforcementPlugin = createRouteScopedPlugin(name = "PasswordChangeEnforcementPlugin") {
+        on(AuthenticationChecked) { call ->
+            val principal = call.principal<JWTPrincipal>() ?: return@on
+            val staffId = principal.subject ?: return@on
+            val method = call.request.httpMethod
+            val path = call.request.path()
+
+            val isAllowed =
+                (method == HttpMethod.Post && path == "/api/v1/auth/change-password") ||
+                    (method == HttpMethod.Post && path == "/api/v1/auth/logout") ||
+                    (method == HttpMethod.Post && path == "/api/v1/auth/refresh") ||
+                    (method == HttpMethod.Get && path == "/api/v1/system/info") ||
+                    (method == HttpMethod.Get && path == "/health")
+
+            if (isAllowed) return@on
+
+            val mustChange = transaction(dbHandle.database) {
+                StaffUsersTable.selectAll()
+                    .where { StaffUsersTable.id eq staffId }
+                    .limit(1)
+                    .firstOrNull()
+                    ?.get(StaffUsersTable.mustChangePassword) == 1
+            }
+            if (mustChange) {
+                throw AppException(
+                    status = HttpStatusCode.Forbidden,
+                    code = "PASSWORD_CHANGE_REQUIRED",
+                    messageFa = "پیش از ادامه باید رمز عبور خود را تغییر دهید.",
+                )
+            }
+        }
+    }
+
     routing {
+        install(passwordChangeEnforcementPlugin)
         registerSlice1Routes(
             config = config,
             dbHandle = dbHandle,

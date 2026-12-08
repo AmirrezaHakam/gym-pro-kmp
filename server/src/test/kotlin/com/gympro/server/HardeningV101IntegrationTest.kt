@@ -44,6 +44,8 @@ import com.gympro.server.service.AuditService
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -73,6 +75,8 @@ class HardeningV101IntegrationTest {
     private fun tempConfig(
         env: String = "development",
         demoSeedEnabled: Boolean = false,
+        seedOwnerPassword: String? = "OwnerPassword123",
+        skipInitialOwnerPasswordRotationForTests: Boolean = true,
         webDir: String? = null,
         corsAllowedOrigins: List<String> = emptyList(),
     ): ServerConfig {
@@ -83,12 +87,13 @@ class HardeningV101IntegrationTest {
             dbUrl = "jdbc:sqlite:$dbFile",
             jwtSecret = "test-secret-key-32-bytes-minimum!!",
             seedEnabled = true,
-            seedOwnerPassword = "OwnerPassword123",
+            seedOwnerPassword = seedOwnerPassword,
             backupDir = tempDir.resolve("backups").toFile().absolutePath,
             enableBackupScheduler = false,
             corsAllowedOrigins = corsAllowedOrigins,
             webDir = webDir,
             demoSeedEnabled = demoSeedEnabled,
+            skipInitialOwnerPasswordRotationForTests = skipInitialOwnerPasswordRotationForTests,
         )
     }
 
@@ -367,7 +372,14 @@ class HardeningV101IntegrationTest {
     @Test
     fun `production owner must change password, scoped rate limit has retry-after and owner unlock, malformed json returns 400`() =
         testApplication {
-            application { gymProModule(tempConfig(env = "production")) }
+            application {
+                gymProModule(
+                    tempConfig(
+                        env = "production",
+                        skipInitialOwnerPasswordRotationForTests = false,
+                    )
+                )
+            }
             val client = jsonClient()
 
             // Public system info
@@ -659,6 +671,126 @@ class HardeningV101IntegrationTest {
                 assertNull(verifyResult.brokenAtSequence)
             } finally {
                 restoredHandle.close()
+            }
+        }
+
+    @Test
+    fun `non-demo dev install generates one-time bootstrap password, enforces password rotation on api routes, and unlocks after change`() =
+        testApplication {
+            val capturedOut = java.io.ByteArrayOutputStream()
+            val prevOut = System.out
+            val teeOut = java.io.PrintStream(
+                object : java.io.OutputStream() {
+                    override fun write(b: Int) {
+                        prevOut.write(b)
+                        capturedOut.write(b)
+                    }
+                },
+                true,
+                Charsets.UTF_8,
+            )
+
+            System.setOut(teeOut)
+            try {
+                application {
+                    gymProModule(
+                        tempConfig(
+                            env = "development",
+                            demoSeedEnabled = false,
+                            seedOwnerPassword = null,
+                            skipInitialOwnerPasswordRotationForTests = false,
+                        )
+                    )
+                }
+                val client = jsonClient()
+
+                // 1. Default demo password Owner@1234 MUST fail (401)
+                val demoPassAttempt = client.post("/api/v1/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("owner", ServerConfig.DEV_DEFAULT_SEED_OWNER_PASSWORD, "dev-boot", "Test"))
+                }
+                assertEquals(HttpStatusCode.Unauthorized, demoPassAttempt.status)
+
+                // 2. Extract generated one-time bootstrap password from stdout banner
+                val stdoutText = capturedOut.toString(Charsets.UTF_8)
+                val match = Regex("""Password\s*:\s*(\S+)""").find(stdoutText)
+                val bootstrapPassword = assertNotNull(match?.groupValues?.get(1), "Expected bootstrap password in stdout:\n$stdoutText")
+                assertEquals(16, bootstrapPassword.length)
+                assertTrue(bootstrapPassword.any { it.isUpperCase() })
+                assertTrue(bootstrapPassword.any { it.isLowerCase() })
+                assertTrue(bootstrapPassword.any { it.isDigit() })
+                assertTrue(bootstrapPassword.any { !it.isLetterOrDigit() })
+
+                // 3. Log in with generated password -> 200 with mustChangePassword = true
+                val initialAuth = client.login("owner", bootstrapPassword, deviceId = "dev-boot")
+                assertTrue(initialAuth.staff.mustChangePassword)
+
+                // 4. Protected routes rejected with 403 PASSWORD_CHANGE_REQUIRED while mustChangePassword == true
+                val blockedDashboard = client.get("/api/v1/dashboard/summary") {
+                    header(HttpHeaders.Authorization, "Bearer ${initialAuth.accessToken}")
+                }
+                assertEquals(HttpStatusCode.Forbidden, blockedDashboard.status)
+                assertEquals("PASSWORD_CHANGE_REQUIRED", blockedDashboard.body<ApiErrorResponse>().error.code)
+
+                val blockedMembers = client.get("/api/v1/members") {
+                    header(HttpHeaders.Authorization, "Bearer ${initialAuth.accessToken}")
+                }
+                assertEquals(HttpStatusCode.Forbidden, blockedMembers.status)
+                assertEquals("PASSWORD_CHANGE_REQUIRED", blockedMembers.body<ApiErrorResponse>().error.code)
+
+                val wsClient = createClient { install(WebSockets) }
+                val wsFailure = runCatching {
+                    wsClient.webSocket("/ws/v1/live?token=${initialAuth.accessToken}") {
+                        // Must never open while mustChangePassword == true
+                    }
+                }.exceptionOrNull()
+                assertNotNull(wsFailure, "Expected /ws/v1/live handshake to fail with 403 while mustChangePassword == true")
+
+                // Allowed public & logout endpoints still succeed while mustChangePassword == true
+                client.get("/health").also { assertEquals(HttpStatusCode.OK, it.status) }
+                client.get("/api/v1/system/info").also { assertEquals(HttpStatusCode.OK, it.status) }
+
+                val logoutSession = client.login("owner", bootstrapPassword, deviceId = "dev-logout")
+                client.post("/api/v1/auth/logout") {
+                    header(HttpHeaders.Authorization, "Bearer ${logoutSession.accessToken}")
+                }.also { assertEquals(HttpStatusCode.OK, it.status) }
+                val loggedOutRefresh = client.post("/api/v1/auth/refresh") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RefreshTokenRequest(logoutSession.refreshToken, "dev-logout"))
+                }
+                assertEquals(HttpStatusCode.Unauthorized, loggedOutRefresh.status)
+
+                // 5. Rotating password clears mustChangePassword, revokes old refresh token, and unlocks API & WS
+                val rotated = client.post("/api/v1/auth/change-password") {
+                    header(HttpHeaders.Authorization, "Bearer ${initialAuth.accessToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody(ChangePasswordRequest(bootstrapPassword, "RotatedProdPass!99"))
+                }.also { assertEquals(HttpStatusCode.OK, it.status) }.body<StaffSummaryDto>()
+                assertFalse(rotated.mustChangePassword)
+
+                val oldRefreshResp = client.post("/api/v1/auth/refresh") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RefreshTokenRequest(initialAuth.refreshToken, "dev-boot"))
+                }
+                assertEquals(HttpStatusCode.Unauthorized, oldRefreshResp.status)
+
+                client.get("/api/v1/dashboard/summary") {
+                    header(HttpHeaders.Authorization, "Bearer ${initialAuth.accessToken}")
+                }.also { assertEquals(HttpStatusCode.OK, it.status) }
+
+                client.get("/api/v1/members") {
+                    header(HttpHeaders.Authorization, "Bearer ${initialAuth.accessToken}")
+                }.also { assertEquals(HttpStatusCode.OK, it.status) }
+
+                var wsConnected = false
+                wsClient.webSocket("/ws/v1/live?token=${initialAuth.accessToken}") {
+                    val frame = incoming.receive()
+                    assertTrue(frame is io.ktor.websocket.Frame.Text)
+                    wsConnected = true
+                }
+                assertTrue(wsConnected, "Expected /ws/v1/live to open after password rotation")
+            } finally {
+                System.setOut(prevOut)
             }
         }
 }

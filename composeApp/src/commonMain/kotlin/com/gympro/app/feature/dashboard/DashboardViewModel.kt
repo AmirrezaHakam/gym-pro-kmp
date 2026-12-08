@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.remote.LiveMetricsSocketClient
 import com.gympro.data.remote.SocketConnectionState
+import com.gympro.data.repository.SessionManager
+import com.gympro.data.repository.SessionState
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
 import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.repository.DashboardRepository
@@ -12,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -27,6 +30,7 @@ data class DashboardUiState(
 class DashboardViewModel(
     private val dashboardRepository: DashboardRepository,
     private val liveMetricsSocketClient: LiveMetricsSocketClient,
+    private val sessionManager: SessionManager,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -36,7 +40,20 @@ class DashboardViewModel(
 
     private var socketJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            sessionManager.sessionState.collect { state ->
+                if (state is SessionState.Unauthenticated) {
+                    socketJob?.cancel()
+                    socketJob = null
+                    _uiState.value = DashboardUiState()
+                }
+            }
+        }
+    }
+
     fun startObserving() {
+        if (!sessionManager.hasValidSession()) return
         loadSummary()
         if (socketJob?.isActive == true) return
         socketJob = viewModelScope.launch {
@@ -78,6 +95,7 @@ class DashboardViewModel(
     }
 
     fun loadSummary() {
+        if (!sessionManager.hasValidSession()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             dashboardRepository.getSummary().fold(
@@ -104,6 +122,7 @@ class DashboardViewModel(
     }
 
     private fun refreshSummarySilently() {
+        if (!sessionManager.hasValidSession()) return
         viewModelScope.launch {
             dashboardRepository.getSummary().onSuccess { dto ->
                 _uiState.update {

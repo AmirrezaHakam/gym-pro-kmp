@@ -99,8 +99,8 @@ fun InlineMessageBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = if (isError) GymColors.RedBg else GymColors.EmeraldBg,
-        contentColor = if (isError) GymColors.RedFg else GymColors.EmeraldFg,
+        color = if (isError) MaterialTheme.colorScheme.errorContainer else GymColors.EmeraldBg,
+        contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else GymColors.EmeraldFg,
         shape = RoundedCornerShape(10.dp),
     ) {
         Row(

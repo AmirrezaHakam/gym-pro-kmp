@@ -42,7 +42,7 @@ class LiveMetricsSocketClient(
         var backoffMs = 1_000L
         while (currentCoroutineContext().isActive) {
             val session = tokenStore.loadSession()
-            if (session == null) {
+            if (session == null || session.accessToken.isBlank()) {
                 _connectionState.value = SocketConnectionState.DISCONNECTED
                 delay(2_000L)
                 continue

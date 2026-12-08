@@ -1,5 +1,7 @@
 package com.gympro.server.config
 
+import com.gympro.domain.validation.IranianInputValidator
+
 data class ServerConfig(
     val env: String = System.getenv("GYM_ENV") ?: "development",
     val dbUrl: String = System.getenv("GYM_DB_URL") ?: "jdbc:sqlite:./data/gym-pro.db",
@@ -13,32 +15,38 @@ data class ServerConfig(
     val seedEnabled: Boolean = (System.getenv("GYM_SEED_ENABLED") ?: "true").toBoolean(),
     val seedOwnerUsername: String = System.getenv("GYM_SEED_OWNER_USERNAME") ?: "owner",
     val seedOwnerMobile: String = System.getenv("GYM_SEED_OWNER_MOBILE") ?: "09120000001",
-    val seedOwnerPassword: String = System.getenv("GYM_SEED_OWNER_PASSWORD") ?: DEV_DEFAULT_SEED_OWNER_PASSWORD,
+    val seedOwnerPassword: String? = System.getenv("GYM_SEED_OWNER_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() },
     val backupDir: String = System.getenv("GYM_BACKUP_DIR") ?: "./backups",
     val enableBackupScheduler: Boolean = (System.getenv("GYM_BACKUP_SCHEDULER") ?: "true").toBoolean(),
     val corsAllowedOrigins: List<String> = parseOrigins(System.getenv("GYM_CORS_ALLOWED_ORIGINS")),
     val webDir: String? = System.getenv("GYM_WEB_DIR")?.trim()?.takeIf { it.isNotEmpty() },
     val demoSeedEnabled: Boolean = (System.getenv("GYM_DEMO_SEED") ?: "false").toBoolean(),
+    internal val skipInitialOwnerPasswordRotationForTests: Boolean = false,
 ) {
     fun isProduction(): Boolean = env.equals("production", ignoreCase = true)
 
     fun validateForStartup() {
-        if (!isProduction()) return
+        if (isProduction()) {
+            if (demoSeedEnabled) {
+                throw IllegalStateException(
+                    "Production startup blocked: GYM_DEMO_SEED cannot be enabled in production mode."
+                )
+            }
+            if (jwtSecret.isBlank() || jwtSecret == DEV_DEFAULT_JWT_SECRET || jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
+                throw IllegalStateException(
+                    "Production startup blocked: GYM_JWT_SECRET must be set to a strong non-default secret of at least $MIN_JWT_SECRET_LENGTH characters."
+                )
+            }
+        }
 
-        if (demoSeedEnabled) {
-            throw IllegalStateException(
-                "Production startup blocked: GYM_DEMO_SEED cannot be enabled in production mode."
-            )
-        }
-        if (jwtSecret.isBlank() || jwtSecret == DEV_DEFAULT_JWT_SECRET || jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
-            throw IllegalStateException(
-                "Production startup blocked: GYM_JWT_SECRET must be set to a strong non-default secret of at least $MIN_JWT_SECRET_LENGTH characters."
-            )
-        }
-        if (seedEnabled && (seedOwnerPassword.isBlank() || seedOwnerPassword == DEV_DEFAULT_SEED_OWNER_PASSWORD)) {
-            throw IllegalStateException(
-                "Production startup blocked: GYM_SEED_OWNER_PASSWORD must be changed from the default value when GYM_SEED_ENABLED=true."
-            )
+        if (!demoSeedEnabled && seedEnabled && seedOwnerPassword != null) {
+            if (seedOwnerPassword == DEV_DEFAULT_SEED_OWNER_PASSWORD ||
+                !IranianInputValidator.isStrongPassword(seedOwnerPassword)
+            ) {
+                throw IllegalStateException(
+                    "Startup blocked: GYM_SEED_OWNER_PASSWORD must not be the default demo password and must be at least 8 characters with letters and digits."
+                )
+            }
         }
     }
 

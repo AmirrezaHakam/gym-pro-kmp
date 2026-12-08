@@ -37,9 +37,41 @@ class ServerConfigTest {
     }
 
     @Test
-    fun `validateForStartup passes in development mode with default credentials`() {
-        val devConfig = ServerConfig(env = "development")
-        devConfig.validateForStartup()
+    fun `validateForStartup passes in development mode with unset or strong credentials`() {
+        val devDefault = ServerConfig(env = "development")
+        assertNull(devDefault.seedOwnerPassword)
+        devDefault.validateForStartup()
+
+        val devStrong = ServerConfig(env = "development", seedOwnerPassword = "DevStrongPass!1")
+        devStrong.validateForStartup()
+    }
+
+    @Test
+    fun `validateForStartup rejects default or weak seedOwnerPassword even in development when demoSeedEnabled is false`() {
+        val devWithDemoPass = ServerConfig(
+            env = "development",
+            demoSeedEnabled = false,
+            seedEnabled = true,
+            seedOwnerPassword = ServerConfig.DEV_DEFAULT_SEED_OWNER_PASSWORD,
+        )
+        val ex1 = assertFailsWith<IllegalStateException> {
+            devWithDemoPass.validateForStartup()
+        }
+        assertTrue(ex1.message?.contains("GYM_SEED_OWNER_PASSWORD") == true)
+
+        val devWeakPass = ServerConfig(
+            env = "development",
+            demoSeedEnabled = false,
+            seedEnabled = true,
+            seedOwnerPassword = "weak",
+        )
+        val ex2 = assertFailsWith<IllegalStateException> {
+            devWeakPass.validateForStartup()
+        }
+        assertTrue(ex2.message?.contains("GYM_SEED_OWNER_PASSWORD") == true)
+
+        // Demo mode allows Owner@1234
+        devWithDemoPass.copy(demoSeedEnabled = true).validateForStartup()
     }
 
     @Test
@@ -66,7 +98,7 @@ class ServerConfigTest {
     }
 
     @Test
-    fun `validateForStartup rejects default seedOwnerPassword when seedEnabled in production`() {
+    fun `validateForStartup rejects default seedOwnerPassword when seedEnabled in production and allows null bootstrap`() {
         val weakSeedConfig = ServerConfig(
             env = "production",
             jwtSecret = "a-very-strong-production-secret-key-32chars!",
@@ -81,6 +113,10 @@ class ServerConfigTest {
         // When seedEnabled is false, default seedOwnerPassword is ignored
         val noSeedConfig = weakSeedConfig.copy(seedEnabled = false)
         noSeedConfig.validateForStartup()
+
+        // When seedOwnerPassword is null in production, startup proceeds to generate a one-time random bootstrap password
+        val bootstrapProd = weakSeedConfig.copy(seedOwnerPassword = null)
+        bootstrapProd.validateForStartup()
     }
 
     @Test

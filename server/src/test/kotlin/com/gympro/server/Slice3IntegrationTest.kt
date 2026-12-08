@@ -81,6 +81,7 @@ class Slice3IntegrationTest {
             seedOwnerPassword = "OwnerPassword123",
             backupDir = backupDir.absolutePath,
             enableBackupScheduler = false,
+            skipInitialOwnerPasswordRotationForTests = true,
         )
         return config to dbFile.toFile()
     }

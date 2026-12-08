@@ -3,6 +3,7 @@ package com.gympro.data
 import com.gympro.data.remote.GymProApiClient
 import com.gympro.data.remote.HttpClientFactory
 import com.gympro.data.remote.LiveMetricsSocketClient
+import com.gympro.data.remote.clearCachedBearerTokens
 import com.gympro.data.repository.AdminRepositoryImpl
 import com.gympro.data.repository.AuditRepositoryImpl
 import com.gympro.data.repository.AuthRepositoryImpl
@@ -32,6 +33,7 @@ import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
 import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
+import io.ktor.client.HttpClient
 import kotlinx.serialization.json.Json
 import org.koin.core.module.Module
 import org.koin.dsl.binds
@@ -44,14 +46,20 @@ fun dataModule(): Module = module {
     single { SessionManager(tokenStore = get()) }
     single {
         val sessionManager: SessionManager = get()
-        HttpClientFactory.create(
+        var httpClientRef: HttpClient? = null
+        val client = HttpClientFactory.create(
             engine = get(),
             tokenStore = get(),
             appConfigStore = get(),
             json = get(),
-            onSessionInvalidated = { sessionManager.onLoggedOut() },
+            onSessionInvalidated = {
+                httpClientRef?.clearCachedBearerTokens()
+                sessionManager.onLoggedOut()
+            },
             enableLogging = false,
         )
+        httpClientRef = client
+        client
     }
     single {
         GymProApiClient(

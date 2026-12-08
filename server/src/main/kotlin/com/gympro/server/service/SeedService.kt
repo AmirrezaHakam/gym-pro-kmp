@@ -40,6 +40,7 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import java.security.SecureRandom
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -61,17 +62,32 @@ object SeedService {
 
             if (!hasStaff) {
                 ownerId = UUID.randomUUID().toString()
+                val initialPassword = if (config.demoSeedEnabled) {
+                    config.seedOwnerPassword ?: ServerConfig.DEV_DEFAULT_SEED_OWNER_PASSWORD
+                } else {
+                    config.seedOwnerPassword ?: generateBootstrapPassword().also { generated ->
+                        printBootstrapBanner(
+                            username = config.seedOwnerUsername,
+                            password = generated,
+                        )
+                    }
+                }
+                val requirePasswordChange = if (config.demoSeedEnabled || config.skipInitialOwnerPasswordRotationForTests) {
+                    0
+                } else {
+                    1
+                }
                 StaffUsersTable.insert {
                     it[id] = ownerId
                     it[fullName] = "مدیر باشگاه"
                     it[username] = config.seedOwnerUsername
                     it[mobile] = config.seedOwnerMobile
                     it[role] = StaffRole.OWNER.name
-                    it[passwordHash] = PasswordHasher.hash(config.seedOwnerPassword)
+                    it[passwordHash] = PasswordHasher.hash(initialPassword)
                     it[pinHash] = null
                     it[allowPinSwitch] = 0
                     it[isActive] = 1
-                    it[mustChangePassword] = if (config.isProduction() && !config.demoSeedEnabled) 1 else 0
+                    it[mustChangePassword] = requirePasswordChange
                     it[createdAtMs] = nowMs
                     it[updatedAtMs] = nowMs
                 }
@@ -908,4 +924,41 @@ object SeedService {
 
     private fun formatInvoiceNumber(counter: Long): String =
         "INV-${counter.toString().padStart(6, '0')}"
+
+    private fun generateBootstrapPassword(): String {
+        val upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        val lower = "abcdefghijklmnopqrstuvwxyz"
+        val digits = "0123456789"
+        val symbols = "!@#$%^&*()-_=+"
+        val all = upper + lower + digits + symbols
+        val random = SecureRandom()
+        val chars = CharArray(16)
+        chars[0] = upper[random.nextInt(upper.length)]
+        chars[1] = lower[random.nextInt(lower.length)]
+        chars[2] = digits[random.nextInt(digits.length)]
+        chars[3] = symbols[random.nextInt(symbols.length)]
+        for (i in 4 until chars.size) {
+            chars[i] = all[random.nextInt(all.length)]
+        }
+        for (i in chars.lastIndex downTo 1) {
+            val j = random.nextInt(i + 1)
+            val tmp = chars[i]
+            chars[i] = chars[j]
+            chars[j] = tmp
+        }
+        return String(chars)
+    }
+
+    private fun printBootstrapBanner(username: String, password: String) {
+        println(
+            buildString {
+                appendLine("============================================================")
+                appendLine("  GYMPRO ONE-TIME INITIAL OWNER CREDENTIALS (BOOTSTRAP)")
+                appendLine("  Username : $username")
+                appendLine("  Password : $password")
+                appendLine("  Notice   : Password change is required on first login.")
+                appendLine("============================================================")
+            }
+        )
+    }
 }

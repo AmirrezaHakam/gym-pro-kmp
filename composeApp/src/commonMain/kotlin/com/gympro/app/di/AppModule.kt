@@ -25,6 +25,7 @@ fun appModule(): Module = module {
         DashboardViewModel(
             dashboardRepository = get(),
             liveMetricsSocketClient = get(),
+            sessionManager = get(),
         )
     }
     viewModel { CheckInViewModel(checkInRepository = get(), memberRepository = get()) }

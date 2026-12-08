@@ -97,12 +97,17 @@ fun Route.registerSlice1Routes(
         }
 
         authenticate("auth-jwt") {
-            // Password Change (any authenticated staff) & PIN quick-switch (MANAGER & RECEPTIONIST only)
+            // Password Change / Logout (any authenticated staff) & PIN quick-switch (MANAGER & RECEPTIONIST only)
             route("/auth") {
                 post("/change-password") {
                     val staff = call.requireStaff()
                     val req = call.receive<ChangePasswordRequest>()
                     call.respond(HttpStatusCode.OK, authService.changePassword(staff, req))
+                }
+                post("/logout") {
+                    val staff = call.requireStaff()
+                    authService.logout(staff)
+                    call.respondText("""{"status":"logged_out"}""", ContentType.Application.Json, HttpStatusCode.OK)
                 }
                 requireRoles(StaffRole.MANAGER, StaffRole.RECEPTIONIST) {
                     post("/pin-switch") {

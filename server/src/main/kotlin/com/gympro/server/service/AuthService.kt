@@ -434,6 +434,29 @@ class AuthService(
         }
     }
 
+    fun logout(currentStaff: AuthenticatedStaff) {
+        val nowMs = System.currentTimeMillis()
+        transaction(database) {
+            StaffRefreshTokensTable.update({
+                (StaffRefreshTokensTable.staffId eq currentStaff.staffId) and
+                    (StaffRefreshTokensTable.deviceId eq currentStaff.deviceId) and
+                    StaffRefreshTokensTable.revokedAtMs.isNull()
+            }) {
+                it[revokedAtMs] = nowMs
+            }
+
+            AuditService.appendInTx(
+                staffId = currentStaff.staffId,
+                actionType = "STAFF_LOGOUT",
+                severity = AuditSeverity.INFO,
+                entityType = "STAFF",
+                entityId = currentStaff.staffId,
+                description = "خروج اپراتور از دستگاه ${currentStaff.deviceId}",
+                timestampMs = nowMs,
+            )
+        }
+    }
+
     fun unlockStaff(actorStaffId: String, targetStaffId: String): StaffSummaryDto {
         val nowMs = System.currentTimeMillis()
         return transaction(database) {

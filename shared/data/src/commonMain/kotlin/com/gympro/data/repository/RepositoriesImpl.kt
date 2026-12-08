@@ -110,7 +110,6 @@ class AuthRepositoryImpl(
                 deviceName = deviceName,
             )
         )
-        httpClient.clearCachedBearerTokens()
         sessionManager.onAuthenticated(
             TokenSession(
                 accessToken = resp.accessToken,
@@ -120,6 +119,7 @@ class AuthRepositoryImpl(
                 deviceId = deviceId,
             )
         )
+        httpClient.clearCachedBearerTokens()
         resp
     }
 
@@ -140,7 +140,6 @@ class AuthRepositoryImpl(
                 deviceId = deviceId,
             )
         )
-        httpClient.clearCachedBearerTokens()
         sessionManager.onAuthenticated(
             TokenSession(
                 accessToken = resp.accessToken,
@@ -150,6 +149,7 @@ class AuthRepositoryImpl(
                 deviceId = deviceId,
             )
         )
+        httpClient.clearCachedBearerTokens()
         resp
     }
 
@@ -176,6 +176,7 @@ class AuthRepositoryImpl(
         executeOnline(sessionManager) {
             val updated = api.changePassword(request)
             sessionManager.updateStaff(updated)
+            httpClient.clearCachedBearerTokens()
             updated
         }
 

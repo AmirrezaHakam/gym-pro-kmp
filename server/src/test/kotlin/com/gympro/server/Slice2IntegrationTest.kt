@@ -61,6 +61,7 @@ class Slice2IntegrationTest {
             jwtSecret = "test-secret-key-32-bytes-minimum!!",
             seedEnabled = true,
             seedOwnerPassword = "OwnerPassword123",
+            skipInitialOwnerPasswordRotationForTests = true,
         )
     }
 

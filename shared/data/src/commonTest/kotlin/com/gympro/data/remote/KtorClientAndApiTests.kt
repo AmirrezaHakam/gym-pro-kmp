@@ -1,9 +1,13 @@
 package com.gympro.data.remote
 
+import com.gympro.data.repository.AuthRepositoryImpl
+import com.gympro.data.repository.SessionManager
+import com.gympro.data.repository.SessionState
 import com.gympro.data.storage.InMemoryAppConfigStore
 import com.gympro.data.storage.InMemoryTokenStore
 import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.AuditVerifyResponse
+import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
@@ -19,6 +23,7 @@ import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
@@ -559,4 +564,191 @@ class KtorClientAndApiTests {
         assertNotNull(parsed)
         assertEquals("CHECKIN_UPDATED", parsed.type)
     }
+
+    @Test
+    fun publicSystemInfoSkipsCachedBearerAndLoginSuppliesFreshTokenOnFirstDashboardAttempt() = runTest {
+        val tokenStore = InMemoryTokenStore(
+            TokenSession(
+                accessToken = "stale-access",
+                refreshToken = "stale-refresh",
+                expiresAtMs = 1_000L,
+                staff = testStaff,
+                deviceId = "dev-1",
+            )
+        )
+        val configStore = InMemoryAppConfigStore(initialBaseUrl = "http://localhost:8080", deviceId = "dev-1")
+
+        var systemInfoAuthHeader: String? = "unset"
+        var dashboardAuthHeader: String? = "unset"
+        var dashboardAttempts = 0
+        var refreshAttempts = 0
+
+        val mockEngine = MockEngine { request ->
+            val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            when (request.url.encodedPath) {
+                "/api/v1/system/info" -> {
+                    systemInfoAuthHeader = request.headers[HttpHeaders.Authorization]
+                    respond(
+                        content = json.encodeToString(
+                            SystemInfoDto(
+                                version = "1.0.1",
+                                buildTimestamp = "2026-01-01T00:00:00Z",
+                                demoMode = true,
+                            )
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/auth/login" -> {
+                    respond(
+                        content = json.encodeToString(
+                            AuthResponse(
+                                accessToken = "fresh-access",
+                                refreshToken = "fresh-refresh",
+                                expiresAtMs = 9_999_999L,
+                                staff = testStaff,
+                            )
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/dashboard/summary" -> {
+                    dashboardAttempts++
+                    dashboardAuthHeader = request.headers[HttpHeaders.Authorization]
+                    respond(
+                        content = json.encodeToString(sampleDashboard()),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/auth/refresh" -> {
+                    refreshAttempts++
+                    respond(
+                        content = """{"error":{"code":"UNAUTHORIZED","messageFa":"نشست منقضی شده"}}""",
+                        status = HttpStatusCode.Unauthorized,
+                        headers = jsonHeaders,
+                    )
+                }
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }
+
+        val sessionManager = SessionManager(tokenStore)
+        val client = HttpClientFactory.create(
+            engine = mockEngine,
+            tokenStore = tokenStore,
+            appConfigStore = configStore,
+            json = json,
+            onSessionInvalidated = { sessionManager.onLoggedOut() },
+        )
+        val api = GymProApiClient(client, configStore, json)
+        val authRepository = AuthRepositoryImpl(api, client, sessionManager, configStore)
+
+        api.getSystemInfo()
+        authRepository.login("ali", "secret123", "dev-1", "Desktop").getOrThrow()
+        api.getDashboardSummary()
+
+        assertNull(systemInfoAuthHeader, "Public /system/info must not send Authorization")
+        assertEquals("Bearer fresh-access", dashboardAuthHeader)
+        assertEquals(1, dashboardAttempts)
+        assertEquals(0, refreshAttempts)
+        assertEquals("fresh-access", tokenStore.loadSession()?.accessToken)
+    }
+
+    @Test
+    fun api401WithFailedRefreshClearsSessionAndInvalidatesSessionManager() = runTest {
+        val tokenStore = InMemoryTokenStore(
+            TokenSession(
+                accessToken = "stale-access",
+                refreshToken = "stale-refresh",
+                expiresAtMs = 1_000L,
+                staff = testStaff,
+                deviceId = "dev-1",
+            )
+        )
+        val configStore = InMemoryAppConfigStore(initialBaseUrl = "http://localhost:8080", deviceId = "dev-1")
+        val sessionManager = SessionManager(tokenStore)
+
+        var dashboardAttempts = 0
+        var refreshAttempts = 0
+        var systemInfoAuthHeader: String? = "unset"
+
+        val mockEngine = MockEngine { request ->
+            val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            when (request.url.encodedPath) {
+                "/api/v1/dashboard/summary" -> {
+                    dashboardAttempts++
+                    respond(
+                        content = """{"error":{"code":"UNAUTHORIZED","messageFa":"احراز هویت الزامی است یا توکن منقضی شده است."}}""",
+                        status = HttpStatusCode.Unauthorized,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/auth/refresh" -> {
+                    refreshAttempts++
+                    respond(
+                        content = """{"error":{"code":"UNAUTHORIZED","messageFa":"توکن تازه‌سازی نامعتبر است"}}""",
+                        status = HttpStatusCode.Unauthorized,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/system/info" -> {
+                    systemInfoAuthHeader = request.headers[HttpHeaders.Authorization]
+                    respond(
+                        content = json.encodeToString(
+                            SystemInfoDto(
+                                version = "1.0.1",
+                                buildTimestamp = "2026-01-01T00:00:00Z",
+                                demoMode = true,
+                            )
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }
+
+        val client = HttpClientFactory.create(
+            engine = mockEngine,
+            tokenStore = tokenStore,
+            appConfigStore = configStore,
+            json = json,
+            onSessionInvalidated = { sessionManager.onLoggedOut() },
+        )
+        val api = GymProApiClient(client, configStore, json)
+
+        val ex = assertFailsWith<ApiException> { api.getDashboardSummary() }
+        assertEquals(401, ex.httpStatus)
+        assertEquals(1, dashboardAttempts)
+        assertEquals(1, refreshAttempts)
+        assertEquals(SessionState.Unauthenticated, sessionManager.sessionState.value)
+        assertNull(tokenStore.loadSession())
+
+        api.getSystemInfo()
+        assertNull(systemInfoAuthHeader, "Cleared session must not leave a cached bearer token behind")
+    }
+
+    private fun sampleDashboard(): OwnerDashboardDto = OwnerDashboardDto(
+        snapshot = LiveMetricsSnapshotDto(
+            activeCheckInsCount = 2,
+            occupiedLockersCount = 1,
+            totalLockersCount = 10,
+            openShiftId = "shift-1",
+            liveShiftCashToman = 1_000_000L,
+            liveShiftRevenueToman = 2_000_000L,
+            lowStockCount = 0,
+            expiringSubsCount = 1,
+        ),
+        todayRevenueToman = 2_000_000L,
+        todaySubscriptionRevenueToman = 1_200_000L,
+        todayPosRevenueToman = 800_000L,
+        todayPosGrossProfitToman = 300_000L,
+        todayWalletTopUpToman = 0L,
+        todayExpensesToman = 50_000L,
+        generatedAtMs = 1000L,
+    )
 }
