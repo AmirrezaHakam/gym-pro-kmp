@@ -17,6 +17,7 @@ import com.gympro.server.service.BackupService
 import com.gympro.server.service.CheckInAndLockerService
 import com.gympro.server.service.DashboardService
 import com.gympro.server.service.ExpenseService
+import com.gympro.server.service.FinancialReportService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.MemberAndPlanService
 import com.gympro.server.service.PosAndInvoiceService
@@ -128,6 +129,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     val posAndInvoiceService = PosAndInvoiceService(dbHandle.database, broadcaster)
     val expenseService = ExpenseService(dbHandle.database, broadcaster)
     val dashboardService = DashboardService(dbHandle.database, shiftService)
+    val financialReportService = FinancialReportService(dbHandle.database)
     val backupService = BackupService(
         dbHandle = dbHandle,
         backupDirPath = config.backupDir,
@@ -372,6 +374,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             shiftService = shiftService,
             expenseService = expenseService,
             dashboardService = dashboardService,
+            financialReportService = financialReportService,
             backupService = backupService,
             systemHealthService = systemHealthService,
             broadcaster = broadcaster,

@@ -19,7 +19,10 @@ import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
+import com.gympro.domain.dto.DebtSettlementRequest
+import com.gympro.domain.dto.DebtSettlementResponse
 import com.gympro.domain.dto.ExpiringSubscriptionDto
+import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.ItemsResponse
 import com.gympro.domain.dto.LoginRequest
@@ -50,6 +53,7 @@ import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.Expense
 import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
@@ -419,6 +423,31 @@ class GymProApiClient(
             }
         }
 
+    suspend fun settleDebt(
+        memberId: String,
+        request: DebtSettlementRequest,
+        idempotencyKey: String? = null,
+    ): DebtSettlementResponse =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/members/$memberId/debt-settlement") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun getDebtLedger(
+        memberId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PagedResponse<DebtLedgerEntry> =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/members/$memberId/debt-ledger") {
+                parameter("page", page)
+                parameter("pageSize", pageSize)
+            }
+        }
+
     // --- Products & WAC Inventory ---
 
     suspend fun listProducts(
@@ -655,6 +684,41 @@ class GymProApiClient(
     suspend fun getSystemHealth(): SystemHealthDto =
         executeJson {
             httpClient.get("${baseUrl()}/api/v1/admin/health")
+        }
+
+    // --- Reports & CSV Exports (v1.2.0) ---
+
+    suspend fun getFinancialSummary(
+        fromMs: Long? = null,
+        toMs: Long? = null,
+    ): FinancialSummaryReportDto =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/reports/financial-summary") {
+                fromMs?.let { parameter("fromMs", it) }
+                toMs?.let { parameter("toMs", it) }
+            }
+        }
+
+    suspend fun exportFinancialCsv(
+        fromMs: Long? = null,
+        toMs: Long? = null,
+    ): String =
+        executeRawText {
+            httpClient.get("${baseUrl()}/api/v1/reports/export/financial.csv") {
+                fromMs?.let { parameter("fromMs", it) }
+                toMs?.let { parameter("toMs", it) }
+            }
+        }
+
+    suspend fun exportInvoicesCsv(
+        fromMs: Long? = null,
+        toMs: Long? = null,
+    ): String =
+        executeRawText {
+            httpClient.get("${baseUrl()}/api/v1/reports/export/invoices.csv") {
+                fromMs?.let { parameter("fromMs", it) }
+                toMs?.let { parameter("toMs", it) }
+            }
         }
 
     // --- Execution & Error Envelope Parsing ---

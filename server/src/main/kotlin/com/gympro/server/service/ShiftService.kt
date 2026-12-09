@@ -9,11 +9,14 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
 import com.gympro.domain.model.CashLedgerEntryType
+import com.gympro.domain.model.DebtLedgerEntryType
+import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.Shift
 import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.StaffRole
 import com.gympro.server.db.CashLedgerTable
+import com.gympro.server.db.DebtLedgerTable
 import com.gympro.server.db.ExpensesTable
 import com.gympro.server.db.InvoicesTable
 import com.gympro.server.db.PaymentsTable
@@ -23,6 +26,7 @@ import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -76,6 +80,9 @@ class ShiftService(
             it[expectedCashToman] = request.openingCashToman
             it[actualCountedCashToman] = null
             it[discrepancyToman] = 0L
+            it[expectedCardToman] = 0L
+            it[actualCardToman] = null
+            it[cardDiscrepancyToman] = 0L
             it[notes] = ""
         }
 
@@ -116,6 +123,9 @@ class ShiftService(
             expectedCashToman = request.openingCashToman,
             actualCountedCashToman = null,
             discrepancyToman = 0L,
+            expectedCardToman = 0L,
+            actualCardToman = null,
+            cardDiscrepancyToman = 0L,
             notes = "",
         )
         return ShiftDetailDto(
@@ -135,6 +145,13 @@ class ShiftService(
                 status = HttpStatusCode.BadRequest,
                 code = "INVALID_COUNTED_CASH",
                 messageFa = "مبلغ شمارش‌شده صندوق نمی‌تواند منفی باشد.",
+            )
+        }
+        if (request.actualCardToman != null && request.actualCardToman!! < 0L) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "INVALID_CARD_AMOUNT",
+                messageFa = "مبلغ دستگاه کارتخوان نمی‌تواند منفی باشد.",
             )
         }
 
@@ -178,13 +195,20 @@ class ShiftService(
             entries = ledgerEntries,
             actualCountedCashToman = request.actualCountedCashToman,
         )
+        val expectedCard = computeExpectedCardInTx(existingShift.id)
+        val resolvedActualCard = request.actualCardToman ?: expectedCard
+        val cardDiscrepancy = resolvedActualCard - expectedCard
+
         val cleanedNotes = request.notes.trim()
-        if (reconciliation.discrepancyToman != 0L && cleanedNotes.isEmpty()) {
+        if ((reconciliation.discrepancyToman != 0L || cardDiscrepancy != 0L) && cleanedNotes.isEmpty()) {
             throw AppException(
                 status = HttpStatusCode.BadRequest,
                 code = "DISCREPANCY_REASON_REQUIRED",
-                messageFa = "در صورت وجود مغایرت صندوق (کسری یا اضافی)، ثبت دلیل در فیلد توضیحات الزامی است.",
-                details = mapOf("discrepancyToman" to reconciliation.discrepancyToman.toString()),
+                messageFa = "در صورت وجود مغایرت صندوق یا کارتخوان (کسری یا اضافی)، ثبت دلیل در فیلد توضیحات الزامی است.",
+                details = mapOf(
+                    "discrepancyToman" to reconciliation.discrepancyToman.toString(),
+                    "cardDiscrepancyToman" to cardDiscrepancy.toString(),
+                ),
             )
         }
 
@@ -194,19 +218,23 @@ class ShiftService(
             it[expectedCashToman] = reconciliation.expectedCashInDrawerToman
             it[actualCountedCashToman] = reconciliation.actualCountedCashToman
             it[discrepancyToman] = reconciliation.discrepancyToman
+            it[expectedCardToman] = expectedCard
+            it[actualCardToman] = resolvedActualCard
+            it[cardDiscrepancyToman] = cardDiscrepancy
             it[status] = ShiftStatus.CLOSED.name
             it[notes] = cleanedNotes
         }
 
-        val hasMajorDiscrepancy = abs(reconciliation.discrepancyToman) > DISCREPANCY_ALERT_THRESHOLD_TOMAN
+        val hasMajorCashDiscrepancy = abs(reconciliation.discrepancyToman) > DISCREPANCY_ALERT_THRESHOLD_TOMAN
+        val hasCardDiscrepancy = cardDiscrepancy != 0L
         AuditService.appendInTx(
             staffId = staffId,
             actionType = "SHIFT_CLOSED",
-            severity = if (hasMajorDiscrepancy) AuditSeverity.WARNING else AuditSeverity.INFO,
+            severity = if (hasMajorCashDiscrepancy || hasCardDiscrepancy) AuditSeverity.WARNING else AuditSeverity.INFO,
             entityType = "SHIFT",
             entityId = existingShift.id,
-            description = "بستن شیفت «${existingShift.title}» | انتظار: ${reconciliation.expectedCashInDrawerToman} | شمارش: ${reconciliation.actualCountedCashToman} | مغایرت: ${reconciliation.discrepancyToman}",
-            metadataJson = """{"expectedCashToman":${reconciliation.expectedCashInDrawerToman},"actualCountedCashToman":${reconciliation.actualCountedCashToman},"discrepancyToman":${reconciliation.discrepancyToman}}""",
+            description = "بستن شیفت «${existingShift.title}» | نقد انتظار: ${reconciliation.expectedCashInDrawerToman} شمارش: ${reconciliation.actualCountedCashToman} مغایرت: ${reconciliation.discrepancyToman} | کارت انتظار: $expectedCard ثبت: $resolvedActualCard مغایرت: $cardDiscrepancy",
+            metadataJson = """{"expectedCashToman":${reconciliation.expectedCashInDrawerToman},"actualCountedCashToman":${reconciliation.actualCountedCashToman},"discrepancyToman":${reconciliation.discrepancyToman},"expectedCardToman":$expectedCard,"actualCardToman":$resolvedActualCard,"cardDiscrepancyToman":$cardDiscrepancy}""",
             timestampMs = nowMs,
         )
 
@@ -216,12 +244,21 @@ class ShiftService(
             discrepancyToman = reconciliation.discrepancyToman,
             nowMs = nowMs,
         )
-        if (hasMajorDiscrepancy) {
+        if (hasMajorCashDiscrepancy) {
             val dir = if (reconciliation.discrepancyToman > 0L) "اضافی" else "کسری"
             broadcaster?.emitAlert(
                 severity = "WARNING",
                 code = "SHIFT_DISCREPANCY",
                 messageFa = "مغایرت صندوق در شیفت «${existingShift.title}»: ${abs(reconciliation.discrepancyToman)} تومان $dir",
+                nowMs = nowMs,
+            )
+        }
+        if (hasCardDiscrepancy) {
+            val dir = if (cardDiscrepancy > 0L) "اضافی" else "کسری"
+            broadcaster?.emitAlert(
+                severity = "WARNING",
+                code = "CARD_DISCREPANCY",
+                messageFa = "مغایرت کارتخوان در شیفت «${existingShift.title}»: ${abs(cardDiscrepancy)} تومان $dir",
                 nowMs = nowMs,
             )
         }
@@ -234,6 +271,9 @@ class ShiftService(
             expectedCashToman = reconciliation.expectedCashInDrawerToman,
             actualCountedCashToman = reconciliation.actualCountedCashToman,
             discrepancyToman = reconciliation.discrepancyToman,
+            expectedCardToman = expectedCard,
+            actualCardToman = resolvedActualCard,
+            cardDiscrepancyToman = cardDiscrepancy,
             status = ShiftStatus.CLOSED,
             notes = cleanedNotes,
         )
@@ -257,10 +297,11 @@ class ShiftService(
             .where { CashLedgerTable.shiftId eq shift.id }
             .map { it.toCashLedgerEntry() }
         val liveExpected = CashDrawerReconciler.expectedCashInDrawerToman(ledgerEntries)
+        val liveExpectedCard = computeExpectedCardInTx(shift.id)
         val breakdown = computePaymentBreakdownInTx(shift.id)
 
         ShiftDetailDto(
-            shift = shift,
+            shift = shift.copy(expectedCardToman = liveExpectedCard),
             liveExpectedCashToman = liveExpected,
             paymentBreakdownToman = breakdown,
         )
@@ -277,7 +318,12 @@ class ShiftService(
         val to = (from + safeSize).coerceAtMost(allShifts.size)
         val slice = allShifts.subList(from, to)
 
-        val summaries = slice.map { shift ->
+        val summaries = slice.map { rawShift ->
+            val shift = if (rawShift.status == ShiftStatus.OPEN) {
+                rawShift.copy(expectedCardToman = computeExpectedCardInTx(rawShift.id))
+            } else {
+                rawShift
+            }
             val ledgerEntries = CashLedgerTable.selectAll()
                 .where { CashLedgerTable.shiftId eq shift.id }
                 .map { it.toCashLedgerEntry() }
@@ -344,22 +390,77 @@ class ShiftService(
     }
 
     private fun computePaymentBreakdownInTx(shiftId: String): Map<PaymentChannel, Long> {
-        val invoiceIds = InvoicesTable.selectAll()
-            .where { InvoicesTable.shiftId eq shiftId }
-            .map { it[InvoicesTable.id] }
-        if (invoiceIds.isEmpty()) return emptyMap()
         val map = mutableMapOf<PaymentChannel, Long>()
-        PaymentsTable.selectAll()
-            .where { PaymentsTable.invoiceId inList invoiceIds }
-            .forEach { p ->
-                val ch = PaymentChannel.valueOf(p[PaymentsTable.channel])
-                val sign = if (p[PaymentsTable.isReversal] == 1) -1L else 1L
-                map[ch] = (map[ch] ?: 0L) + sign * p[PaymentsTable.amountToman]
+        val paidInvoiceIds = InvoicesTable.selectAll()
+            .where {
+                (InvoicesTable.shiftId eq shiftId) and
+                    (InvoicesTable.status eq InvoiceStatus.PAID.name)
+            }
+            .map { it[InvoicesTable.id] }
+        if (paidInvoiceIds.isNotEmpty()) {
+            PaymentsTable.selectAll()
+                .where {
+                    (PaymentsTable.invoiceId inList paidInvoiceIds) and
+                        (PaymentsTable.isReversal eq 0)
+                }
+                .forEach { p ->
+                    val ch = PaymentChannel.valueOf(p[PaymentsTable.channel])
+                    map[ch] = (map[ch] ?: 0L) + p[PaymentsTable.amountToman]
+                }
+        }
+        DebtLedgerTable.selectAll()
+            .where {
+                (DebtLedgerTable.shiftId eq shiftId) and
+                    (DebtLedgerTable.entryType eq DebtLedgerEntryType.SETTLE_PAYMENT.name)
+            }
+            .forEach { d ->
+                val chName = d[DebtLedgerTable.paymentChannel] ?: return@forEach
+                val ch = PaymentChannel.valueOf(chName)
+                val settled = -d[DebtLedgerTable.signedAmountToman]
+                if (settled > 0L) {
+                    map[ch] = (map[ch] ?: 0L) + settled
+                }
             }
         return map
     }
 
     companion object {
+        fun computeExpectedCardInTx(shiftId: String): Long {
+            val paidInvoiceIds = InvoicesTable.selectAll()
+                .where {
+                    (InvoicesTable.shiftId eq shiftId) and
+                        (InvoicesTable.status eq InvoiceStatus.PAID.name)
+                }
+                .map { it[InvoicesTable.id] }
+            val invoiceCardTotal = if (paidInvoiceIds.isEmpty()) {
+                0L
+            } else {
+                PaymentsTable.selectAll()
+                    .where {
+                        (PaymentsTable.invoiceId inList paidInvoiceIds) and
+                            (PaymentsTable.channel eq PaymentChannel.POS_CARD.name) and
+                            (PaymentsTable.isReversal eq 0)
+                    }
+                    .sumOf { it[PaymentsTable.amountToman] }
+            }
+            val debtSettlementCardTotal = DebtLedgerTable.selectAll()
+                .where {
+                    (DebtLedgerTable.shiftId eq shiftId) and
+                        (DebtLedgerTable.entryType eq DebtLedgerEntryType.SETTLE_PAYMENT.name) and
+                        (DebtLedgerTable.paymentChannel eq PaymentChannel.POS_CARD.name)
+                }
+                .sumOf { -it[DebtLedgerTable.signedAmountToman] }
+            return invoiceCardTotal + debtSettlementCardTotal
+        }
+
+        fun syncShiftExpectedCardInTx(shiftId: String): Long {
+            val expectedCard = computeExpectedCardInTx(shiftId)
+            ShiftsTable.update({ ShiftsTable.id eq shiftId }) {
+                it[expectedCardToman] = expectedCard
+            }
+            return expectedCard
+        }
+
         fun requireOpenShiftIdInTx(): String {
             val row = ShiftsTable.selectAll()
                 .where { ShiftsTable.status eq ShiftStatus.OPEN.name }
@@ -386,6 +487,9 @@ class ShiftService(
             expectedCashToman = this[ShiftsTable.expectedCashToman],
             actualCountedCashToman = this[ShiftsTable.actualCountedCashToman],
             discrepancyToman = this[ShiftsTable.discrepancyToman],
+            expectedCardToman = this[ShiftsTable.expectedCardToman],
+            actualCardToman = this[ShiftsTable.actualCardToman],
+            cardDiscrepancyToman = this[ShiftsTable.cardDiscrepancyToman],
             notes = this[ShiftsTable.notes],
         )
 

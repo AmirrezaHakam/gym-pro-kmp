@@ -249,7 +249,7 @@ class Slice2IntegrationTest {
         assertEquals(HttpStatusCode.Conflict, walletLowResp.status)
         assertEquals("INSUFFICIENT_WALLET_BALANCE", walletLowResp.body<ApiErrorResponse>().error.code)
 
-        // 4. Debt limit exceeded (2 items = 100_000 > limit 60_000) -> 409 DEBT_LIMIT_EXCEEDED
+        // 4. Debt limit exceeded (2 items = 100_000 > limit 60_000) -> 409 CREDIT_LIMIT_EXCEEDED
         val debtExceededResp = client.post("/api/v1/pos/checkout") {
             header(HttpHeaders.Authorization, "Bearer $ownerToken")
             header("Idempotency-Key", UUID.randomUUID().toString())
@@ -263,7 +263,7 @@ class Slice2IntegrationTest {
             )
         }
         assertEquals(HttpStatusCode.Conflict, debtExceededResp.status)
-        assertEquals("DEBT_LIMIT_EXCEEDED", debtExceededResp.body<ApiErrorResponse>().error.code)
+        assertEquals("CREDIT_LIMIT_EXCEEDED", debtExceededResp.body<ApiErrorResponse>().error.code)
     }
 
     @Test

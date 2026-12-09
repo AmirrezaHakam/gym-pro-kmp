@@ -64,6 +64,7 @@ import com.gympro.app.ui.format.labelFa
 import com.gympro.app.ui.theme.GymColors
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
+import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
@@ -106,6 +107,7 @@ fun MembersScreen(
                 MemberDetailPane(
                     detail = state.selectedMemberDetail,
                     walletLedger = state.walletLedger,
+                    debtLedger = state.debtLedger,
                     isLoading = state.isLoadingDetail,
                     isSaving = state.isSaving,
                     showBack = false,
@@ -113,6 +115,7 @@ fun MembersScreen(
                     onEditMember = { viewModel.openEditMemberDialog(it) },
                     onSellSubscription = viewModel::openSellSubscriptionDialog,
                     onTopUpWallet = viewModel::openTopUpDialog,
+                    onSettleDebt = viewModel::openSettleDebtDialog,
                     onFreezeSub = viewModel::openFreezeDialog,
                     onUnfreezeSub = viewModel::unfreezeSubscription,
                     modifier = Modifier.weight(0.58f).fillMaxHeight(),
@@ -132,6 +135,7 @@ fun MembersScreen(
                 MemberDetailPane(
                     detail = detail,
                     walletLedger = state.walletLedger,
+                    debtLedger = state.debtLedger,
                     isLoading = state.isLoadingDetail,
                     isSaving = state.isSaving,
                     showBack = true,
@@ -139,6 +143,7 @@ fun MembersScreen(
                     onEditMember = { viewModel.openEditMemberDialog(it) },
                     onSellSubscription = viewModel::openSellSubscriptionDialog,
                     onTopUpWallet = viewModel::openTopUpDialog,
+                    onSettleDebt = viewModel::openSettleDebtDialog,
                     onFreezeSub = viewModel::openFreezeDialog,
                     onUnfreezeSub = viewModel::unfreezeSubscription,
                     modifier = Modifier.fillMaxSize(),
@@ -178,6 +183,17 @@ fun MembersScreen(
             onChannelChange = viewModel::onTopUpChannelChange,
             onNoteChange = viewModel::onTopUpNoteChange,
             onConfirm = { viewModel.confirmWalletTopUp(actorRole, onShiftRefreshNeeded) },
+        )
+    }
+
+    if (state.showSettleDebtDialog) {
+        SettleDebtDialog(
+            state = state,
+            onDismiss = viewModel::dismissSettleDebtDialog,
+            onAmountChange = viewModel::onSettleDebtAmountChange,
+            onChannelChange = viewModel::onSettleDebtChannelChange,
+            onNoteChange = viewModel::onSettleDebtNoteChange,
+            onConfirm = { viewModel.confirmSettleDebt(onShiftRefreshNeeded) },
         )
     }
 
@@ -276,7 +292,7 @@ private fun MemberDirectoryItem(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(summary.member.fullName, style = MaterialTheme.typography.titleSmall)
                 Text(
                     "${summary.member.memberCode} • ${summary.member.mobile}",
@@ -284,18 +300,32 @@ private fun MemberDirectoryItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            summary.activeSubscription?.let { sub ->
-                val (badgeBg, badgeFg) = subscriptionStatusColors(sub.status)
-                StatusBadge(sub.status.labelFa(), badgeBg, badgeFg)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                summary.activeSubscription?.let { sub ->
+                    val (badgeBg, badgeFg) = subscriptionStatusColors(sub.status)
+                    StatusBadge(sub.status.labelFa(), badgeBg, badgeFg)
+                }
+                if (summary.member.debtBalanceToman > 0L) {
+                    StatusBadge(
+                        text = "بدهی: ${summary.member.debtBalanceToman.formatToman()}",
+                        backgroundColor = GymColors.RedBg,
+                        contentColor = GymColors.RedFg,
+                    )
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemberDetailPane(
     detail: MemberDetailDto?,
     walletLedger: List<WalletLedgerEntry>,
+    debtLedger: List<DebtLedgerEntry>,
     isLoading: Boolean,
     isSaving: Boolean,
     showBack: Boolean,
@@ -303,6 +333,7 @@ private fun MemberDetailPane(
     onEditMember: (com.gympro.domain.model.Member) -> Unit,
     onSellSubscription: () -> Unit,
     onTopUpWallet: () -> Unit,
+    onSettleDebt: () -> Unit,
     onFreezeSub: (Subscription) -> Unit,
     onUnfreezeSub: (Subscription) -> Unit,
     modifier: Modifier = Modifier,
@@ -320,6 +351,7 @@ private fun MemberDetailPane(
             )
             else -> {
                 val member = detail.member
+                val remainingCredit = (member.creditDebtLimitToman - member.debtBalanceToman).coerceAtLeast(0L)
                 Column(
                     modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -358,7 +390,7 @@ private fun MemberDetailPane(
                         }
                     }
 
-                    // Wallet & Credit Card
+                    // Wallet & Debt Card (strictly separated balances)
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
@@ -377,32 +409,55 @@ private fun MemberDetailPane(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
                                 ) {
                                     Icon(
                                         Icons.Default.AccountBalanceWallet,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
-                                    Column {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = if (member.walletBalanceToman < 0L) {
-                                                "بدهی نسیه: ${(-member.walletBalanceToman).formatToman()}"
-                                            } else {
-                                                "موجودی کیف پول: ${member.walletBalanceToman.formatToman()}"
-                                            },
+                                            text = "موجودی کیف پول: ${member.walletBalanceToman.formatToman()}",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = if (member.walletBalanceToman < 0L) GymColors.RedFg else MaterialTheme.colorScheme.onSurface,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            StatusBadge(
+                                                text = if (member.debtBalanceToman > 0L) {
+                                                    "بدهی نسیه: ${member.debtBalanceToman.formatToman()}"
+                                                } else {
+                                                    "بدون بدهی نسیه"
+                                                },
+                                                backgroundColor = if (member.debtBalanceToman > 0L) GymColors.RedBg else GymColors.EmeraldBg,
+                                                contentColor = if (member.debtBalanceToman > 0L) GymColors.RedFg else GymColors.EmeraldFg,
+                                            )
+                                            if (!member.isActive) {
+                                                StatusBadge("غیرفعال", GymColors.RedBg, GymColors.RedFg)
+                                            }
+                                        }
                                         Text(
-                                            "سقف اعتبار نسیه: ${member.creditDebtLimitToman.formatToman()}",
+                                            "سقف اعتبار نسیه: ${member.creditDebtLimitToman.formatToman()} • اعتبار باقیمانده: ${remainingCredit.formatToman()}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (!member.isActive) {
-                                        StatusBadge("غیرفعال", GymColors.RedBg, GymColors.RedFg)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (member.debtBalanceToman > 0L) {
+                                        OutlinedButton(
+                                            onClick = onSettleDebt,
+                                            enabled = !isSaving,
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text("تسویه بدهی")
+                                        }
                                     }
                                     Button(
                                         onClick = onTopUpWallet,
@@ -435,6 +490,31 @@ private fun MemberDetailPane(
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Bold,
                                             color = if (entry.signedAmountToman >= 0L) GymColors.EmeraldFg else GymColors.RedFg,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (debtLedger.isNotEmpty()) {
+                                HorizontalDivider()
+                                Text("گردش اخیر بدهی (نسیه)", style = MaterialTheme.typography.labelMedium)
+                                debtLedger.take(5).forEach { entry ->
+                                    val sign = if (entry.signedAmountToman >= 0L) "+" else ""
+                                    val channelSuffix = entry.paymentChannel?.let { " (${it.labelFa()})" }.orEmpty()
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${entry.entryType.labelFa()}$channelSuffix • ${entry.createdAtMs.formatJalaliDateTime()}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = "$sign${entry.signedAmountToman.formatToman()}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (entry.signedAmountToman > 0L) GymColors.RedFg else GymColors.EmeraldFg,
                                         )
                                     }
                                 }
@@ -829,6 +909,93 @@ private fun WalletTopUpDialog(
                 enabled = !state.isSaving && (state.topUpAmountInput.toLongOrNull() ?: 0L) > 0L,
             ) {
                 Text("تایید شارژ و ثبت فاکتور")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("انصراف") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettleDebtDialog(
+    state: MembersUiState,
+    onDismiss: () -> Unit,
+    onAmountChange: (String) -> Unit,
+    onChannelChange: (PaymentChannel) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val member = state.selectedMemberDetail?.member ?: return
+    val allowedChannels = buildList {
+        add(PaymentChannel.CASH)
+        add(PaymentChannel.POS_CARD)
+        add(PaymentChannel.BANK_TRANSFER)
+        if (member.walletBalanceToman > 0L) {
+            add(PaymentChannel.WALLET_DEDUCT)
+        }
+    }
+    val enteredAmount = state.settleDebtAmountInput.toLongOrNull() ?: 0L
+    val exceedsDebt = enteredAmount > member.debtBalanceToman
+    val exceedsWallet = state.settleDebtChannel == PaymentChannel.WALLET_DEDUCT &&
+        enteredAmount > member.walletBalanceToman
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تسویه بدهی ${member.fullName}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "بدهی فعلی: ${member.debtBalanceToman.formatToman()}  •  موجودی کیف پول: ${member.walletBalanceToman.formatToman()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = state.settleDebtAmountInput,
+                    onValueChange = onAmountChange,
+                    label = { Text("مبلغ تسویه (تومان)") },
+                    singleLine = true,
+                    isError = exceedsDebt || exceedsWallet,
+                    supportingText = when {
+                        exceedsDebt -> ({ Text("مبلغ بیشتر از بدهی فعلی است.") })
+                        exceedsWallet -> ({ Text("مبلغ بیشتر از موجودی کیف پول است.") })
+                        else -> null
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("روش تسویه:", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    allowedChannels.forEach { ch ->
+                        FilterChip(
+                            selected = state.settleDebtChannel == ch,
+                            onClick = { onChannelChange(ch) },
+                            label = { Text(ch.labelFa()) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = state.settleDebtNoteInput,
+                    onValueChange = onNoteChange,
+                    label = { Text("توضیحات (اختیاری)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !state.isSaving && enteredAmount > 0L && !exceedsDebt && !exceedsWallet,
+            ) {
+                Text("ثبت تسویه بدهی")
             }
         },
         dismissButton = {

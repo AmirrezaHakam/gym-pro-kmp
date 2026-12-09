@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Refresh
@@ -32,10 +34,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -68,6 +73,13 @@ import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
 import kotlin.math.abs
 
+private enum class ShiftScreenTab(val labelFa: String) {
+    CASH_DRAWER("صندوق و بستن شیفت"),
+    EXPENSES("هزینه‌ها"),
+    HISTORY("تاریخچه شیفت‌ها"),
+    REPORTS("گزارش مالی و اکسل"),
+}
+
 @Composable
 fun ShiftReconcileScreen(
     viewModel: ShiftViewModel,
@@ -77,15 +89,26 @@ fun ShiftReconcileScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val canViewPastShifts = RbacPolicy.hasPermission(actorRole, Permission.VIEW_PAST_SHIFTS)
+    val canViewReports = RbacPolicy.hasPermission(actorRole, Permission.VIEW_FINANCIAL_REPORTS)
     val canRecordPayroll = RbacPolicy.hasPermission(actorRole, Permission.RECORD_PAYROLL_EXPENSE)
     val canCloseShift = RbacPolicy.hasPermission(actorRole, Permission.CLOSE_SHIFT)
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabCount = if (canViewPastShifts) 3 else 2
-    val effectiveTab = selectedTab.coerceIn(0, tabCount - 1)
+    val visibleTabs = buildList {
+        add(ShiftScreenTab.CASH_DRAWER)
+        add(ShiftScreenTab.EXPENSES)
+        if (canViewPastShifts) add(ShiftScreenTab.HISTORY)
+        if (canViewReports) add(ShiftScreenTab.REPORTS)
+    }
+
+    var selectedTabIdx by rememberSaveable { mutableIntStateOf(0) }
+    val effectiveIdx = selectedTabIdx.coerceIn(0, visibleTabs.lastIndex)
+    val activeTab = visibleTabs[effectiveIdx]
 
     LaunchedEffect(actorRole) {
         viewModel.loadAll(canViewPastShifts)
+        if (canViewReports) {
+            viewModel.loadFinancialReport()
+        }
     }
 
     Column(
@@ -105,34 +128,54 @@ fun ShiftReconcileScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("مدیریت مالی، صندوق و هزینه‌ها", style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = { viewModel.loadAll(canViewPastShifts) }) {
+            IconButton(
+                onClick = {
+                    viewModel.loadAll(canViewPastShifts)
+                    if (canViewReports) viewModel.loadFinancialReport()
+                },
+            ) {
                 Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
             }
         }
 
-        TabRow(selectedTabIndex = effectiveTab) {
-            Tab(selected = effectiveTab == 0, onClick = { selectedTab = 0 }, text = { Text("صندوق و بستن شیفت") })
-            Tab(selected = effectiveTab == 1, onClick = { selectedTab = 1 }, text = { Text("هزینه‌ها") })
-            if (canViewPastShifts) {
-                Tab(selected = effectiveTab == 2, onClick = { selectedTab = 2 }, text = { Text("تاریخچه شیفت‌ها") })
+        PrimaryTabRow(selectedTabIndex = effectiveIdx) {
+            visibleTabs.forEachIndexed { idx, tab ->
+                Tab(
+                    selected = effectiveIdx == idx,
+                    onClick = {
+                        selectedTabIdx = idx
+                        if (tab == ShiftScreenTab.REPORTS && state.financialSummary == null) {
+                            viewModel.loadFinancialReport()
+                        }
+                    },
+                    text = { Text(tab.labelFa) },
+                )
             }
         }
 
-        if (state.isLoading && state.currentShift == null && state.expenses.isEmpty()) {
+        if (state.isLoading && state.currentShift == null && state.expenses.isEmpty() && activeTab != ShiftScreenTab.REPORTS) {
             LoadingStateView()
         } else {
-            when (effectiveTab) {
-                0 -> CashDrawerAndCloseTab(
+            when (activeTab) {
+                ShiftScreenTab.CASH_DRAWER -> CashDrawerAndCloseTab(
                     state = state,
                     canCloseShift = canCloseShift,
                     onOpenShift = onOpenShift,
                     onOpenCloseDialog = viewModel::openCloseShiftDialog,
                 )
-                1 -> ExpensesTab(
+                ShiftScreenTab.EXPENSES -> ExpensesTab(
                     state = state,
                     onOpenExpenseDialog = viewModel::openExpenseDialog,
                 )
-                2 -> ShiftHistoryTab(state = state)
+                ShiftScreenTab.HISTORY -> ShiftHistoryTab(state = state)
+                ShiftScreenTab.REPORTS -> FinancialReportsTab(
+                    state = state,
+                    onSelectPeriod = viewModel::selectReportPeriod,
+                    onRefresh = { viewModel.loadFinancialReport() },
+                    onExportFinancialCsv = viewModel::exportFinancialCsv,
+                    onExportInvoicesCsv = viewModel::exportInvoicesCsv,
+                    onCsvCopied = viewModel::markCsvCopied,
+                )
             }
         }
     }
@@ -151,9 +194,11 @@ fun ShiftReconcileScreen(
         CloseShiftReconcileDialog(
             shiftDetail = state.currentShift!!,
             countedInput = state.countedCashInput,
+            actualCardInput = state.actualCardInput,
             notes = state.closeShiftNotes,
             isSubmitting = state.isSubmitting,
             onCountedChange = viewModel::onCountedCashChange,
+            onActualCardChange = viewModel::onActualCardChange,
             onNotesChange = viewModel::onCloseShiftNotesChange,
             onDismiss = viewModel::dismissCloseShiftDialog,
             onConfirm = { viewModel.submitCloseShift(onShiftRefreshNeeded) },
@@ -229,20 +274,30 @@ private fun CashDrawerAndCloseTab(
 
                     HorizontalDivider()
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column {
                             Text("تنخواه اولیه", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(shiftDetail.shift.openingCashToman.formatToman(), style = MaterialTheme.typography.titleSmall)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column {
                             Text("نقد مورد انتظار در صندوق", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 shiftDetail.liveExpectedCashToman.formatToman(),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = GymColors.EmeraldFg,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Column {
+                            Text("کارتخوان مورد انتظار (POS)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                shiftDetail.shift.expectedCardToman.formatToman(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -283,7 +338,7 @@ private fun CashDrawerAndCloseTab(
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("شمارش صندوق و بستن شیفت")
+                            Text("شمارش صندوق، تطبیق کارتخوان و بستن شیفت")
                         }
                     } else {
                         Text(
@@ -413,6 +468,7 @@ private fun ExpensesTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShiftHistoryTab(state: ShiftUiState) {
     if (state.shiftHistory.isEmpty()) {
@@ -433,10 +489,17 @@ private fun ShiftHistoryTab(state: ShiftUiState) {
             val disc = s.discrepancyToman
             val (discBg, discFg, discText) = when {
                 s.status == ShiftStatus.OPEN -> Triple(GymColors.PrimaryContainer, GymColors.OnPrimaryContainer, "در جریان")
-                disc == 0L -> Triple(GymColors.EmeraldBg, GymColors.EmeraldFg, "تراز کامل")
-                disc > 0L -> Triple(GymColors.AmberBg, GymColors.AmberFg, "اضافه +${disc.formatToman()}")
-                else -> Triple(GymColors.RedBg, GymColors.RedFg, "کسری -${(-disc).formatToman()}")
+                disc == 0L -> Triple(GymColors.EmeraldBg, GymColors.EmeraldFg, "نقد تراز")
+                disc > 0L -> Triple(GymColors.AmberBg, GymColors.AmberFg, "اضافه نقد +${disc.formatToman()}")
+                else -> Triple(GymColors.RedBg, GymColors.RedFg, "کسری نقد -${(-disc).formatToman()}")
             }
+            val cardDisc = s.cardDiscrepancyToman
+            val (cardBg, cardFg, cardText) = when {
+                s.status == ShiftStatus.OPEN || s.actualCardToman == null -> null
+                cardDisc == 0L -> Triple(GymColors.EmeraldBg, GymColors.EmeraldFg, "کارت تراز")
+                cardDisc > 0L -> Triple(GymColors.AmberBg, GymColors.AmberFg, "اضافه کارت +${cardDisc.formatToman()}")
+                else -> Triple(GymColors.RedBg, GymColors.RedFg, "کسری کارت -${(-cardDisc).formatToman()}")
+            } ?: Triple(GymColors.SlateBg, GymColors.SlateFg, "")
 
             Card(
                 shape = RoundedCornerShape(10.dp),
@@ -451,10 +514,13 @@ private fun ShiftHistoryTab(state: ShiftUiState) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(s.title, style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(s.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StatusBadge(s.status.labelFa(), statusBg, statusFg)
                             StatusBadge(discText, discBg, discFg)
+                            if (cardText.isNotEmpty()) {
+                                StatusBadge(cardText, cardBg, cardFg)
+                            }
                         }
                     }
                     Text(
@@ -475,10 +541,28 @@ private fun ShiftHistoryTab(state: ShiftUiState) {
                         )
                         s.actualCountedCashToman?.let { counted ->
                             Text(
-                                "شمارش‌شده: ${counted.formatToman()}",
+                                "نقد شمارش‌شده: ${counted.formatToman()}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
                             )
+                        }
+                    }
+                    if (s.expectedCardToman > 0L || s.actualCardToman != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "کارتخوان سیستم: ${s.expectedCardToman.formatToman()}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            s.actualCardToman?.let { actualCard ->
+                                Text(
+                                    "گزارش دستگاه POS: ${actualCard.formatToman()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                     if (item.expenseCount > 0) {
@@ -494,6 +578,220 @@ private fun ShiftHistoryTab(state: ShiftUiState) {
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FinancialReportsTab(
+    state: ShiftUiState,
+    onSelectPeriod: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    onExportFinancialCsv: () -> Unit,
+    onExportInvoicesCsv: () -> Unit,
+    onCsvCopied: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val summary = state.financialSummary
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("بازه گزارش حسابداری", style = MaterialTheme.typography.titleSmall)
+                        IconButton(onClick = onRefresh, enabled = !state.isLoadingReport) {
+                            Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی گزارش")
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(1 to "امروز", 7 to "۷ روز اخیر", 30 to "۳۰ روز اخیر").forEach { (days, label) ->
+                            FilterChip(
+                                selected = state.reportPeriodDays == days,
+                                onClick = { onSelectPeriod(days) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    summary?.let {
+                        Text(
+                            "از ${it.fromShamsi} تا ${it.toShamsi}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.isLoadingReport && summary == null) {
+            item { LoadingStateView() }
+        } else if (summary == null) {
+            item { EmptyStateView(title = "داده‌ای برای گزارش مالی یافت نشد") }
+        } else {
+            item {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("خلاصه عملکرد مالی", style = MaterialTheme.typography.titleMedium)
+                        HorizontalDivider()
+                        ReportMetricRow("کل درآمد ناخالص", summary.totalGrossRevenueToman.formatToman(), bold = true)
+                        ReportMetricRow("درآمد اشتراک‌ها", summary.subscriptionRevenueToman.formatToman())
+                        ReportMetricRow("فروش بوفه و مکمل (POS)", summary.posRevenueToman.formatToman())
+                        ReportMetricRow("بهای تمام‌شده کالای فروخته‌شده (COGS)", summary.posCogsToman.formatToman())
+                        ReportMetricRow("سود ناخالص بوفه", summary.posGrossProfitToman.formatToman(), color = GymColors.EmeraldFg)
+                        ReportMetricRow("شارژ کیف پول", summary.walletTopUpToman.formatToman())
+                        ReportMetricRow("نسیه ثبت‌شده", summary.debtChargedToman.formatToman(), color = GymColors.AmberFg)
+                        ReportMetricRow("بدهی تسویه‌شده", summary.debtSettledToman.formatToman(), color = GymColors.EmeraldFg)
+                        ReportMetricRow("مجموع هزینه‌ها", summary.totalExpensesToman.formatToman(), color = GymColors.RedFg)
+                        HorizontalDivider()
+                        ReportMetricRow(
+                            label = "سود عملیاتی خالص",
+                            value = summary.netOperatingProfitToman.formatToman(),
+                            bold = true,
+                            color = if (summary.netOperatingProfitToman >= 0L) GymColors.EmeraldFg else GymColors.RedFg,
+                        )
+                        Text(
+                            "فاکتورهای معتبر: ${summary.paidInvoiceCount}  •  فاکتورهای ابطالی: ${summary.voidedInvoiceCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (summary.revenueByChannel.isNotEmpty() || summary.expensesByCategory.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (summary.revenueByChannel.isNotEmpty()) {
+                                Text("تفکیک درآمد بر اساس روش پرداخت", style = MaterialTheme.typography.titleSmall)
+                                PaymentChannel.entries.forEach { ch ->
+                                    val amt = summary.revenueByChannel[ch] ?: 0L
+                                    if (amt > 0L) {
+                                        ReportMetricRow(ch.labelFa(), amt.formatToman())
+                                    }
+                                }
+                            }
+                            if (summary.revenueByChannel.isNotEmpty() && summary.expensesByCategory.isNotEmpty()) {
+                                HorizontalDivider()
+                            }
+                            if (summary.expensesByCategory.isNotEmpty()) {
+                                Text("تفکیک هزینه‌ها بر اساس دسته‌بندی", style = MaterialTheme.typography.titleSmall)
+                                ExpenseCategory.entries.forEach { cat ->
+                                    val amt = summary.expensesByCategory[cat] ?: 0L
+                                    if (amt > 0L) {
+                                        ReportMetricRow(cat.labelFa(), amt.formatToman(), color = GymColors.RedFg)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("خروجی اکسل (CSV با UTF-8 BOM و تاریخ شمسی)", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onExportFinancialCsv,
+                                enabled = !state.isExportingCsv,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("دانلود خلاصه مالی (financial.csv)")
+                            }
+                            OutlinedButton(
+                                onClick = onExportInvoicesCsv,
+                                enabled = !state.isExportingCsv,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("دانلود لیست فاکتورها (invoices.csv)")
+                            }
+                        }
+                        if (state.lastCsvExportContent != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(state.lastCsvExportContent))
+                                    onCsvCopied()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("کپی آخرین CSV (${state.lastCsvExportFilename.orEmpty()})")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportMetricRow(
+    label: String,
+    value: String,
+    bold: Boolean = false,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            text = value,
+            style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            color = color,
+        )
     }
 }
 
@@ -579,27 +877,44 @@ private fun CreateExpenseDialog(
 private fun CloseShiftReconcileDialog(
     shiftDetail: ShiftDetailDto,
     countedInput: String,
+    actualCardInput: String,
     notes: String,
     isSubmitting: Boolean,
     onCountedChange: (String) -> Unit,
+    onActualCardChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val expected = shiftDetail.liveExpectedCashToman
-    val counted = countedInput.toLongOrNull() ?: 0L
-    val discrepancy = counted - expected
-    val (discBg, discFg, discLabel) = when {
-        discrepancy == 0L -> Triple(GymColors.EmeraldBg, GymColors.EmeraldFg, "تراز کامل (بدون مغایرت)")
-        discrepancy > 0L -> Triple(GymColors.AmberBg, GymColors.AmberFg, "اضافه صندوق: +${discrepancy.formatToman()}")
-        else -> Triple(GymColors.RedBg, GymColors.RedFg, "کسری صندوق: -${(-discrepancy).formatToman()}")
+    val expectedCash = shiftDetail.liveExpectedCashToman
+    val countedCash = countedInput.toLongOrNull() ?: 0L
+    val cashDiscrepancy = countedCash - expectedCash
+    val (cashBg, cashFg, cashLabel) = when {
+        cashDiscrepancy == 0L -> Triple(GymColors.EmeraldBg, GymColors.EmeraldFg, "صندوق تراز کامل (بدون مغایرت)")
+        cashDiscrepancy > 0L -> Triple(GymColors.AmberBg, GymColors.AmberFg, "اضافه صندوق: +${cashDiscrepancy.formatToman()}")
+        else -> Triple(GymColors.RedBg, GymColors.RedFg, "کسری صندوق: -${(-cashDiscrepancy).formatToman()}")
     }
+
+    val expectedCard = shiftDetail.shift.expectedCardToman
+    val actualCard = actualCardInput.toLongOrNull() ?: 0L
+    val cardDiscrepancy = actualCard - expectedCard
+    val (cardBg, cardFg, cardLabel) = when {
+        cardDiscrepancy == 0L -> Triple(GymColors.EmeraldBg, GymColors.EmeraldFg, "کارتخوان تراز کامل (بدون مغایرت)")
+        cardDiscrepancy > 0L -> Triple(GymColors.AmberBg, GymColors.AmberFg, "اضافه کارتخوان: +${cardDiscrepancy.formatToman()}")
+        else -> Triple(GymColors.RedBg, GymColors.RedFg, "کسری کارتخوان: -${(-cardDiscrepancy).formatToman()}")
+    }
+
+    val requiresNote = cashDiscrepancy != 0L || cardDiscrepancy != 0L
+    val noteMissing = requiresNote && notes.trim().isEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("بستن شیفت و مغایرت‌گیری صندوق") },
+        title = { Text("بستن شیفت و مغایرت‌گیری صندوق و کارتخوان") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
@@ -611,7 +926,7 @@ private fun CloseShiftReconcileDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("نقد مورد انتظار سیستم:", style = MaterialTheme.typography.bodyMedium)
-                        Text(expected.formatToman(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(expectedCash.formatToman(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -625,20 +940,57 @@ private fun CloseShiftReconcileDialog(
                 )
 
                 Surface(
-                    color = discBg,
+                    color = cashBg,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = discLabel,
-                        color = discFg,
+                        text = cashLabel,
+                        color = cashFg,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(10.dp),
                     )
                 }
 
-                val requiresNote = discrepancy != 0L
-                val noteMissing = requiresNote && notes.trim().isEmpty()
+                HorizontalDivider()
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("کارتخوان مورد انتظار سیستم:", style = MaterialTheme.typography.bodyMedium)
+                        Text(expectedCard.formatToman(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = actualCardInput,
+                    onValueChange = onActualCardChange,
+                    label = { Text("جمع گزارش دستگاه کارتخوان POS (تومان)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Surface(
+                    color = cardBg,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = cardLabel,
+                        color = cardFg,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+
                 OutlinedTextField(
                     value = notes,
                     onValueChange = onNotesChange,
@@ -653,7 +1005,7 @@ private fun CloseShiftReconcileDialog(
                     },
                     isError = noteMissing,
                     supportingText = if (noteMissing) {
-                        { Text("در صورت وجود کسری یا اضافه صندوق، ثبت دلیل الزامی است.") }
+                        { Text("در صورت وجود مغایرت نقدی یا کارتخوان، ثبت دلیل الزامی است.") }
                     } else {
                         null
                     },
@@ -662,10 +1014,12 @@ private fun CloseShiftReconcileDialog(
             }
         },
         confirmButton = {
-            val requiresNote = discrepancy != 0L
             Button(
                 onClick = onConfirm,
-                enabled = !isSubmitting && countedInput.toLongOrNull() != null && (!requiresNote || notes.trim().isNotEmpty()),
+                enabled = !isSubmitting &&
+                    countedInput.toLongOrNull() != null &&
+                    actualCardInput.toLongOrNull() != null &&
+                    !noteMissing,
             ) {
                 Text("تایید و بستن قطعی شیفت")
             }

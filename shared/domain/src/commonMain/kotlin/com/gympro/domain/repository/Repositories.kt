@@ -15,6 +15,9 @@ import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
+import com.gympro.domain.dto.DebtSettlementRequest
+import com.gympro.domain.dto.DebtSettlementResponse
+import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.MemberDetailDto
@@ -39,6 +42,7 @@ import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.Expense
 import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
@@ -65,6 +69,8 @@ interface MemberRepository {
     suspend fun updateMember(memberId: String, request: UpdateMemberRequest, idempotencyKey: String): Result<MemberDetailDto>
     suspend fun topUpWallet(memberId: String, request: WalletTopUpRequest, idempotencyKey: String): Result<WalletTopUpResponse>
     suspend fun getWalletLedger(memberId: String, page: Int = 1, pageSize: Int = 30): Result<PagedResponse<WalletLedgerEntry>>
+    suspend fun settleDebt(memberId: String, request: DebtSettlementRequest, idempotencyKey: String): Result<DebtSettlementResponse>
+    suspend fun getDebtLedger(memberId: String, page: Int = 1, pageSize: Int = 30): Result<PagedResponse<DebtLedgerEntry>>
 }
 
 interface SubscriptionRepository {
@@ -142,4 +148,10 @@ interface AuditRepository {
 interface AdminRepository {
     suspend fun triggerBackup(idempotencyKey: String): Result<BackupResponse>
     suspend fun getSystemHealth(): Result<SystemHealthDto>
+}
+
+interface ReportRepository {
+    suspend fun getFinancialSummary(fromMs: Long? = null, toMs: Long? = null): Result<FinancialSummaryReportDto>
+    suspend fun exportFinancialCsv(fromMs: Long? = null, toMs: Long? = null): Result<String>
+    suspend fun exportInvoicesCsv(fromMs: Long? = null, toMs: Long? = null): Result<String>
 }

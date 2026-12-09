@@ -153,18 +153,20 @@ class DomainCalculatorsTest {
             CashLedgerEntry("2", "s1", CashLedgerEntryType.SUBSCRIPTION_CASH_IN, 1_200_000L, "INVOICE", "i1", "", "u1", 2L),
             CashLedgerEntry("3", "s1", CashLedgerEntryType.POS_CASH_IN, 350_000L, "INVOICE", "i2", "", "u1", 3L),
             CashLedgerEntry("4", "s1", CashLedgerEntryType.WALLET_TOPUP_CASH_IN, 200_000L, "INVOICE", "i3", "", "u1", 4L),
-            CashLedgerEntry("5", "s1", CashLedgerEntryType.CASH_EXPENSE_OUT, -150_000L, "EXPENSE", "e1", "", "u1", 5L),
-            CashLedgerEntry("6", "s1", CashLedgerEntryType.VOID_CASH_REFUND_OUT, -100_000L, "INVOICE", "i2", "", "u1", 6L),
+            CashLedgerEntry("5", "s1", CashLedgerEntryType.DEBT_SETTLEMENT_CASH_IN, 120_000L, "DEBT_SETTLEMENT", "d1", "", "u1", 5L),
+            CashLedgerEntry("6", "s1", CashLedgerEntryType.CASH_EXPENSE_OUT, -150_000L, "EXPENSE", "e1", "", "u1", 6L),
+            CashLedgerEntry("7", "s1", CashLedgerEntryType.VOID_CASH_REFUND_OUT, -100_000L, "INVOICE", "i2", "", "u1", 7L),
         )
-        // Expected: 500k + 1200k + 350k + 200k - 150k - 100k = 2_000_000
-        val summary = CashDrawerReconciler.reconcile(entries, actualCountedCashToman = 1_980_000L)
+        // Expected: 500k + 1200k + 350k + 200k + 120k - 150k - 100k = 2_120_000
+        val summary = CashDrawerReconciler.reconcile(entries, actualCountedCashToman = 2_100_000L)
         assertEquals(500_000L, summary.openingFloatToman)
         assertEquals(1_200_000L, summary.subscriptionCashInToman)
         assertEquals(350_000L, summary.posCashInToman)
         assertEquals(200_000L, summary.walletTopUpCashInToman)
+        assertEquals(120_000L, summary.debtSettlementCashInToman)
         assertEquals(150_000L, summary.cashExpensesOutToman)
         assertEquals(100_000L, summary.voidCashRefundsOutToman)
-        assertEquals(2_000_000L, summary.expectedCashInDrawerToman)
+        assertEquals(2_120_000L, summary.expectedCashInDrawerToman)
         assertEquals(-20_000L, summary.discrepancyToman)
     }
 

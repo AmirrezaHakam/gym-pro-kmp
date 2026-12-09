@@ -34,6 +34,7 @@ data class Member(
     val photoPath: String? = null,
     val notes: String = "",
     val walletBalanceToman: Long = 0L,
+    val debtBalanceToman: Long = 0L,
     val creditDebtLimitToman: Long = 0L,
     val isActive: Boolean = true,
     val createdAtMs: Long,
@@ -287,6 +288,9 @@ data class Shift(
     val expectedCashToman: Long = 0L,
     val actualCountedCashToman: Long? = null,
     val discrepancyToman: Long = 0L,
+    val expectedCardToman: Long = 0L,
+    val actualCardToman: Long? = null,
+    val cardDiscrepancyToman: Long = 0L,
     val notes: String = "",
 )
 
@@ -296,6 +300,7 @@ enum class CashLedgerEntryType {
     SUBSCRIPTION_CASH_IN,
     POS_CASH_IN,
     WALLET_TOPUP_CASH_IN,
+    DEBT_SETTLEMENT_CASH_IN,
     CASH_EXPENSE_OUT,
     VOID_CASH_REFUND_OUT,
 }
@@ -358,6 +363,28 @@ data class WalletLedgerEntry(
     val signedAmountToman: Long,
     val resultingBalanceToman: Long,
     val referenceInvoiceId: String? = null,
+    val note: String = "",
+    val staffId: String,
+    val createdAtMs: Long,
+)
+
+@Serializable
+enum class DebtLedgerEntryType {
+    CHARGE_CREDIT,
+    SETTLE_PAYMENT,
+    VOID_REVERSAL,
+}
+
+@Serializable
+data class DebtLedgerEntry(
+    val id: String,
+    val memberId: String,
+    val entryType: DebtLedgerEntryType,
+    val signedAmountToman: Long,
+    val resultingDebtToman: Long,
+    val paymentChannel: PaymentChannel? = null,
+    val referenceInvoiceId: String? = null,
+    val shiftId: String? = null,
     val note: String = "",
     val staffId: String,
     val createdAtMs: Long,

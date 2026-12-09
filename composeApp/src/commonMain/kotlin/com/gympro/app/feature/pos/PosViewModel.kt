@@ -2,6 +2,7 @@ package com.gympro.app.feature.pos
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.domain.calculator.WacInventoryCalculator
@@ -330,6 +331,32 @@ class PosViewModel(
             _uiState.update { it.copy(errorMessage = "برای پرداخت با کیف پول یا نسیه ابتدا عضو را انتخاب کنید.") }
             return
         }
+        val member = state.selectedMember
+        if (member != null && state.draftChannel == PaymentChannel.WALLET_DEDUCT) {
+            val existingWallet = state.paymentRows
+                .filter { it.channel == PaymentChannel.WALLET_DEDUCT }
+                .sumOf { it.amountToman }
+            if (existingWallet + amount > member.walletBalanceToman) {
+                _uiState.update {
+                    it.copy(errorMessage = "موجودی کیف پول (${member.walletBalanceToman.formatToman()}) کافی نیست.")
+                }
+                return
+            }
+        }
+        if (member != null && state.draftChannel == PaymentChannel.CREDIT_DEBT) {
+            val existingCredit = state.paymentRows
+                .filter { it.channel == PaymentChannel.CREDIT_DEBT }
+                .sumOf { it.amountToman }
+            if (member.debtBalanceToman + existingCredit + amount > member.creditDebtLimitToman) {
+                val available = (member.creditDebtLimitToman - member.debtBalanceToman).coerceAtLeast(0L)
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "سقف اعتبار نسیه کافی نیست. اعتبار باقیمانده: ${available.formatToman()}",
+                    )
+                }
+                return
+            }
+        }
 
         _uiState.update { curr ->
             val existingIdx = curr.paymentRows.indexOfFirst { it.channel == curr.draftChannel }
@@ -365,6 +392,32 @@ class PosViewModel(
             ) {
                 _uiState.update { it.copy(errorMessage = "برای پرداخت با کیف پول یا نسیه ابتدا عضو را انتخاب کنید.") }
                 return
+            }
+            val member = state.selectedMember
+            if (member != null && state.draftChannel == PaymentChannel.WALLET_DEDUCT) {
+                val existingWallet = state.paymentRows
+                    .filter { it.channel == PaymentChannel.WALLET_DEDUCT }
+                    .sumOf { it.amountToman }
+                if (existingWallet + amount > member.walletBalanceToman) {
+                    _uiState.update {
+                        it.copy(errorMessage = "موجودی کیف پول (${member.walletBalanceToman.formatToman()}) کافی نیست.")
+                    }
+                    return
+                }
+            }
+            if (member != null && state.draftChannel == PaymentChannel.CREDIT_DEBT) {
+                val existingCredit = state.paymentRows
+                    .filter { it.channel == PaymentChannel.CREDIT_DEBT }
+                    .sumOf { it.amountToman }
+                if (member.debtBalanceToman + existingCredit + amount > member.creditDebtLimitToman) {
+                    val available = (member.creditDebtLimitToman - member.debtBalanceToman).coerceAtLeast(0L)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = "سقف اعتبار نسیه کافی نیست. اعتبار باقیمانده: ${available.formatToman()}",
+                        )
+                    }
+                    return
+                }
             }
             _uiState.update { curr ->
                 val existingIdx = curr.paymentRows.indexOfFirst { it.channel == curr.draftChannel }

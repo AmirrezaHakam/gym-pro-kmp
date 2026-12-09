@@ -24,6 +24,9 @@ import com.gympro.domain.dto.CreateProductRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
+import com.gympro.domain.dto.DebtSettlementRequest
+import com.gympro.domain.dto.DebtSettlementResponse
+import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.LoginRequest
@@ -54,6 +57,7 @@ import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
+import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.Expense
 import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
@@ -73,6 +77,7 @@ import com.gympro.domain.repository.ExpenseRepository
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
+import com.gympro.domain.repository.ReportRepository
 import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import io.ktor.client.HttpClient
@@ -405,6 +410,24 @@ class MemberRepositoryImpl(
         pageSize: Int,
     ): Result<PagedResponse<WalletLedgerEntry>> = executeOnline(sessionManager) {
         api.getWalletLedger(memberId, page, pageSize)
+    }
+
+    override suspend fun settleDebt(
+        memberId: String,
+        request: DebtSettlementRequest,
+        idempotencyKey: String,
+    ): Result<DebtSettlementResponse> = executeOnline(sessionManager) {
+        val resp = api.settleDebt(memberId, request, idempotencyKey)
+        cache.upsertMember(resp.member)
+        resp
+    }
+
+    override suspend fun getDebtLedger(
+        memberId: String,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResponse<DebtLedgerEntry>> = executeOnline(sessionManager) {
+        api.getDebtLedger(memberId, page, pageSize)
     }
 }
 
@@ -893,6 +916,33 @@ class AdminRepositoryImpl(
         executeOnline(sessionManager) {
             api.getSystemHealth()
         }
+}
+
+class ReportRepositoryImpl(
+    private val api: GymProApiClient,
+    private val sessionManager: SessionManager,
+) : ReportRepository {
+
+    override suspend fun getFinancialSummary(
+        fromMs: Long?,
+        toMs: Long?,
+    ): Result<FinancialSummaryReportDto> = executeOnline(sessionManager) {
+        api.getFinancialSummary(fromMs, toMs)
+    }
+
+    override suspend fun exportFinancialCsv(
+        fromMs: Long?,
+        toMs: Long?,
+    ): Result<String> = executeOnline(sessionManager) {
+        api.exportFinancialCsv(fromMs, toMs)
+    }
+
+    override suspend fun exportInvoicesCsv(
+        fromMs: Long?,
+        toMs: Long?,
+    ): Result<String> = executeOnline(sessionManager) {
+        api.exportInvoicesCsv(fromMs, toMs)
+    }
 }
 
 private suspend inline fun <T> executeOnline(

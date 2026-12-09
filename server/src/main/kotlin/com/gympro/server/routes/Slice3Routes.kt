@@ -13,14 +13,17 @@ import com.gympro.server.service.AuditService
 import com.gympro.server.service.BackupService
 import com.gympro.server.service.DashboardService
 import com.gympro.server.service.ExpenseService
+import com.gympro.server.service.FinancialReportService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SystemHealthService
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.withCharset
 import io.ktor.server.auth.authenticate
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -41,6 +44,7 @@ fun Route.registerSlice3Routes(
     shiftService: ShiftService,
     expenseService: ExpenseService,
     dashboardService: DashboardService,
+    financialReportService: FinancialReportService,
     backupService: BackupService,
     systemHealthService: SystemHealthService,
     broadcaster: LiveMetricsBroadcaster,
@@ -183,6 +187,43 @@ fun Route.registerSlice3Routes(
             requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
                 get("/admin/health") {
                     call.respond(HttpStatusCode.OK, systemHealthService.getHealth())
+                }
+
+                // Financial Summary & Excel-compatible CSV Exports (v1.2.0)
+                route("/reports") {
+                    get("/financial-summary") {
+                        val fromMs = call.request.queryParameters["fromMs"]?.toLongOrNull()
+                        val toMs = call.request.queryParameters["toMs"]?.toLongOrNull()
+                        call.respond(HttpStatusCode.OK, financialReportService.getFinancialSummary(fromMs, toMs))
+                    }
+                    get("/export/financial.csv") {
+                        val fromMs = call.request.queryParameters["fromMs"]?.toLongOrNull()
+                        val toMs = call.request.queryParameters["toMs"]?.toLongOrNull()
+                        val csv = financialReportService.exportFinancialCsv(fromMs, toMs)
+                        call.response.header(
+                            HttpHeaders.ContentDisposition,
+                            "attachment; filename=\"gympro-financial-summary.csv\"",
+                        )
+                        call.respondText(
+                            text = csv,
+                            contentType = ContentType.Text.CSV.withCharset(Charsets.UTF_8),
+                            status = HttpStatusCode.OK,
+                        )
+                    }
+                    get("/export/invoices.csv") {
+                        val fromMs = call.request.queryParameters["fromMs"]?.toLongOrNull()
+                        val toMs = call.request.queryParameters["toMs"]?.toLongOrNull()
+                        val csv = financialReportService.exportInvoicesCsv(fromMs, toMs)
+                        call.response.header(
+                            HttpHeaders.ContentDisposition,
+                            "attachment; filename=\"gympro-invoices.csv\"",
+                        )
+                        call.respondText(
+                            text = csv,
+                            contentType = ContentType.Text.CSV.withCharset(Charsets.UTF_8),
+                            status = HttpStatusCode.OK,
+                        )
+                    }
                 }
             }
 

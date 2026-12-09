@@ -41,6 +41,7 @@ fun appModule(): Module = module {
         ShiftViewModel(
             shiftRepository = get(),
             expenseRepository = get(),
+            reportRepository = get(),
         )
     }
     viewModel {

@@ -20,7 +20,7 @@ import androidx.room.RoomDatabaseConstructor
         ShiftHistoryEntity::class,
         DashboardSnapshotEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @ConstructedBy(GymCacheDatabaseConstructor::class)

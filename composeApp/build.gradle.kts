@@ -88,8 +88,8 @@ android {
         applicationId = "com.gympro.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
     }
     packaging {
         resources {
@@ -139,7 +139,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "GymProAdmin"
-            packageVersion = "1.1.0"
+            packageVersion = "1.2.0"
             vendor = "GymPro"
             description = "مدیریت باشگاه بدنسازی (GymPro Admin)"
             modules(

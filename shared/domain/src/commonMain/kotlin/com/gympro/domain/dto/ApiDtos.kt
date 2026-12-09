@@ -1,6 +1,7 @@
 package com.gympro.domain.dto
 
 import com.gympro.domain.model.CheckIn
+import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.ExpenseCategory
 import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.InventoryMovementType
@@ -16,7 +17,14 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionFreeze
 import com.gympro.domain.model.WalletLedgerEntry
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 @Serializable
 data class ApiErrorDetail(
@@ -353,7 +361,67 @@ data class CreateExpenseRequest(
 @Serializable
 data class CloseShiftRequest(
     val actualCountedCashToman: Long,
+    val actualCardToman: Long? = null,
     val notes: String = "",
+)
+
+// --- v1.2.0 Financial Upgrades: Debt Settlement & Financial Reports ---
+
+object DebtSettlementChannelSerializer : KSerializer<PaymentChannel> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("DebtSettlementChannel", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: PaymentChannel) {
+        encoder.encodeString(value.name)
+    }
+
+    override fun deserialize(decoder: Decoder): PaymentChannel {
+        return when (val raw = decoder.decodeString().trim().uppercase()) {
+            "CASH" -> PaymentChannel.CASH
+            "POS_CARD" -> PaymentChannel.POS_CARD
+            "BANK_TRANSFER" -> PaymentChannel.BANK_TRANSFER
+            "WALLET", "WALLET_DEDUCT" -> PaymentChannel.WALLET_DEDUCT
+            "CREDIT_DEBT" -> PaymentChannel.CREDIT_DEBT
+            else -> throw SerializationException("Unsupported debt settlement channel: $raw")
+        }
+    }
+}
+
+@Serializable
+data class DebtSettlementRequest(
+    val amountToman: Long,
+    @Serializable(with = DebtSettlementChannelSerializer::class)
+    val channel: PaymentChannel = PaymentChannel.CASH,
+    val note: String = "",
+)
+
+@Serializable
+data class DebtSettlementResponse(
+    val member: Member,
+    val debtEntry: DebtLedgerEntry,
+)
+
+@Serializable
+data class FinancialSummaryReportDto(
+    val fromMs: Long,
+    val toMs: Long,
+    val fromShamsi: String,
+    val toShamsi: String,
+    val totalGrossRevenueToman: Long,
+    val subscriptionRevenueToman: Long,
+    val posRevenueToman: Long,
+    val posCogsToman: Long,
+    val posGrossProfitToman: Long,
+    val walletTopUpToman: Long,
+    val debtChargedToman: Long,
+    val debtSettledToman: Long,
+    val totalExpensesToman: Long,
+    val netOperatingProfitToman: Long,
+    val paidInvoiceCount: Int,
+    val voidedInvoiceCount: Int,
+    val revenueByChannel: Map<PaymentChannel, Long> = emptyMap(),
+    val expensesByCategory: Map<ExpenseCategory, Long> = emptyMap(),
+    val generatedAtMs: Long,
 )
 
 @Serializable

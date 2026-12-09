@@ -13,6 +13,9 @@ import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateExpenseRequest
 import com.gympro.domain.dto.CreatePlanRequest
+import com.gympro.domain.dto.DebtSettlementRequest
+import com.gympro.domain.dto.DebtSettlementResponse
+import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
 import com.gympro.domain.dto.OwnerDashboardDto
@@ -29,12 +32,15 @@ import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.AuditSeverity
+import com.gympro.domain.model.DebtLedgerEntry
+import com.gympro.domain.model.DebtLedgerEntryType
 import com.gympro.domain.model.Expense
 import com.gympro.domain.model.ExpenseCategory
 import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.InvoiceType
+import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
@@ -527,7 +533,7 @@ class KtorClientAndApiTests {
                     respond(
                         content = json.encodeToString(
                             SystemHealthDto(
-                                version = "1.1.0",
+                                version = "1.2.0",
                                 uptimeSeconds = 120L,
                                 dbStatus = "ok",
                                 dbSizeBytes = 131_072L,
@@ -551,7 +557,7 @@ class KtorClientAndApiTests {
         val client = HttpClientFactory.create(mockEngine, tokenStore, configStore, json)
         val api = GymProApiClient(client, configStore, json)
 
-        val closed = api.closeShift("current", CloseShiftRequest(1_450_000L, "کسری جزئی"), idempotencyKey = "close-1")
+        val closed = api.closeShift("current", CloseShiftRequest(1_450_000L, notes = "کسری جزئی"), idempotencyKey = "close-1")
         assertEquals(ShiftStatus.CLOSED, closed.shift.status)
         assertEquals(-50_000L, closed.shift.discrepancyToman)
 
@@ -577,7 +583,7 @@ class KtorClientAndApiTests {
         assertTrue(backup.encrypted)
 
         val health = api.getSystemHealth()
-        assertEquals("1.1.0", health.version)
+        assertEquals("1.2.0", health.version)
         assertEquals("ok", health.dbStatus)
         assertEquals("OK", health.backupStatus)
         assertTrue(health.lastBackupEncrypted)
@@ -765,6 +771,115 @@ class KtorClientAndApiTests {
 
         api.getSystemInfo()
         assertNull(systemInfoAuthHeader, "Cleared session must not leave a cached bearer token behind")
+    }
+
+    @Test
+    fun v120DebtSettlementChannelAliasAndFinancialReportsDeserializeCleanly() = runTest {
+        val tokenStore = InMemoryTokenStore(
+            TokenSession(
+                accessToken = "token-ok",
+                refreshToken = "refresh-ok",
+                expiresAtMs = 9_999_999L,
+                staff = testStaff,
+                deviceId = "dev-1",
+            )
+        )
+        val configStore = InMemoryAppConfigStore(initialBaseUrl = "http://localhost:8080", deviceId = "dev-1")
+
+        // Verify "WALLET" alias deserializes cleanly to PaymentChannel.WALLET_DEDUCT
+        val decodedWalletReq = json.decodeFromString<DebtSettlementRequest>(
+            """{"amountToman":50000,"channel":"WALLET","note":"alias test"}"""
+        )
+        assertEquals(PaymentChannel.WALLET_DEDUCT, decodedWalletReq.channel)
+
+        val mockEngine = MockEngine { request ->
+            val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            when (request.url.encodedPath) {
+                "/api/v1/members/m-1/debt-settlement" -> {
+                    val member = Member(
+                        id = "m-1",
+                        memberCode = "MEM-1001",
+                        fullName = "عضو نمونه",
+                        mobile = "09121234567",
+                        walletBalanceToman = 50_000L,
+                        debtBalanceToman = 0L,
+                        creditDebtLimitToman = 300_000L,
+                        createdAtMs = 1000L,
+                        updatedAtMs = 2000L,
+                    )
+                    val entry = DebtLedgerEntry(
+                        id = "dl-1",
+                        memberId = "m-1",
+                        entryType = DebtLedgerEntryType.SETTLE_PAYMENT,
+                        signedAmountToman = -50_000L,
+                        resultingDebtToman = 0L,
+                        paymentChannel = PaymentChannel.WALLET_DEDUCT,
+                        shiftId = "shift-1",
+                        note = "از کیف پول",
+                        staffId = "staff-1",
+                        createdAtMs = 2000L,
+                    )
+                    respond(
+                        content = json.encodeToString(DebtSettlementResponse(member = member, debtEntry = entry)),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/reports/financial-summary" -> {
+                    val report = FinancialSummaryReportDto(
+                        fromMs = 1000L,
+                        toMs = 2000L,
+                        fromShamsi = "1405/01/01 00:00",
+                        toShamsi = "1405/01/30 23:59",
+                        totalGrossRevenueToman = 1_500_000L,
+                        subscriptionRevenueToman = 1_000_000L,
+                        posRevenueToman = 500_000L,
+                        posCogsToman = 300_000L,
+                        posGrossProfitToman = 200_000L,
+                        walletTopUpToman = 0L,
+                        debtChargedToman = 200_000L,
+                        debtSettledToman = 50_000L,
+                        totalExpensesToman = 100_000L,
+                        netOperatingProfitToman = 1_100_000L,
+                        paidInvoiceCount = 3,
+                        voidedInvoiceCount = 0,
+                        generatedAtMs = 2000L,
+                    )
+                    respond(
+                        content = json.encodeToString(report),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders,
+                    )
+                }
+                "/api/v1/reports/export/financial.csv" -> {
+                    respond(
+                        content = "\uFEFFبخش,شرح,مبلغ\r\nخلاصه,درآمد,1500000\r\n",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
+                    )
+                }
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }
+
+        val client = HttpClientFactory.create(mockEngine, tokenStore, configStore, json)
+        val api = GymProApiClient(client, configStore, json)
+
+        val settled = api.settleDebt(
+            memberId = "m-1",
+            request = DebtSettlementRequest(amountToman = 50_000L, channel = PaymentChannel.WALLET_DEDUCT, note = "از کیف پول"),
+            idempotencyKey = "debt-key-1",
+        )
+        assertEquals(0L, settled.member.debtBalanceToman)
+        assertEquals(-50_000L, settled.debtEntry.signedAmountToman)
+
+        val summary = api.getFinancialSummary()
+        assertEquals(1_500_000L, summary.totalGrossRevenueToman)
+        assertEquals(1_100_000L, summary.netOperatingProfitToman)
+
+        val csv = api.exportFinancialCsv()
+        assertTrue(csv.startsWith("\uFEFF"))
+        assertTrue(csv.contains("درآمد"))
     }
 
     private fun sampleDashboard(): OwnerDashboardDto = OwnerDashboardDto(

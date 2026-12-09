@@ -2,16 +2,19 @@ package com.gympro.app.feature.members
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
+import com.gympro.domain.dto.DebtSettlementRequest
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.PaymentSplitDto
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.WalletTopUpRequest
+import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PaymentChannel
@@ -58,11 +61,17 @@ data class MembersUiState(
     val freezeReasonInput: String = "",
     // Wallet & top-up dialog
     val walletLedger: List<WalletLedgerEntry> = emptyList(),
+    val debtLedger: List<DebtLedgerEntry> = emptyList(),
     val showTopUpDialog: Boolean = false,
     val topUpAmountInput: String = "",
     val topUpBonusInput: String = "0",
     val topUpChannel: PaymentChannel = PaymentChannel.CASH,
     val topUpNoteInput: String = "",
+    // Debt settlement dialog
+    val showSettleDebtDialog: Boolean = false,
+    val settleDebtAmountInput: String = "",
+    val settleDebtChannel: PaymentChannel = PaymentChannel.CASH,
+    val settleDebtNoteInput: String = "",
 )
 
 class MembersViewModel(
@@ -96,11 +105,19 @@ class MembersViewModel(
 
     fun selectMember(memberId: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingDetail = true, errorMessage = null, walletLedger = emptyList()) }
+            _uiState.update {
+                it.copy(
+                    isLoadingDetail = true,
+                    errorMessage = null,
+                    walletLedger = emptyList(),
+                    debtLedger = emptyList(),
+                )
+            }
             memberRepository.getMemberDetail(memberId).fold(
                 onSuccess = { detail ->
                     _uiState.update { it.copy(selectedMemberDetail = detail, isLoadingDetail = false) }
                     loadWalletLedger(memberId)
+                    loadDebtLedger(memberId)
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -125,8 +142,28 @@ class MembersViewModel(
         }
     }
 
+    private fun loadDebtLedger(memberId: String) {
+        viewModelScope.launch {
+            memberRepository.getDebtLedger(memberId, page = 1, pageSize = 15).onSuccess { page ->
+                _uiState.update { state ->
+                    if (state.selectedMemberDetail?.member?.id == memberId) {
+                        state.copy(debtLedger = page.items)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
     fun clearSelectedMember() {
-        _uiState.update { it.copy(selectedMemberDetail = null, walletLedger = emptyList()) }
+        _uiState.update {
+            it.copy(
+                selectedMemberDetail = null,
+                walletLedger = emptyList(),
+                debtLedger = emptyList(),
+            )
+        }
     }
 
     fun openCreateMemberDialog() {
@@ -505,6 +542,90 @@ class MembersViewModel(
                             isSaving = false,
                             showTopUpDialog = false,
                             successMessage = "کیف پول ${member.fullName} شارژ شد (فاکتور ${resp.invoice.invoiceNumber}).",
+                        )
+                    }
+                    selectMember(member.id)
+                    loadMembers()
+                    onShiftUpdated()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun openSettleDebtDialog() {
+        val currentDebt = _uiState.value.selectedMemberDetail?.member?.debtBalanceToman ?: 0L
+        _uiState.update {
+            it.copy(
+                showSettleDebtDialog = true,
+                settleDebtAmountInput = if (currentDebt > 0L) currentDebt.toString() else "",
+                settleDebtChannel = PaymentChannel.CASH,
+                settleDebtNoteInput = "",
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun dismissSettleDebtDialog() {
+        _uiState.update { it.copy(showSettleDebtDialog = false) }
+    }
+
+    fun onSettleDebtAmountChange(value: String) {
+        if (value.all { it.isDigit() }) {
+            _uiState.update { it.copy(settleDebtAmountInput = value) }
+        }
+    }
+
+    fun onSettleDebtChannelChange(channel: PaymentChannel) {
+        _uiState.update { it.copy(settleDebtChannel = channel) }
+    }
+
+    fun onSettleDebtNoteChange(value: String) {
+        _uiState.update { it.copy(settleDebtNoteInput = value) }
+    }
+
+    fun confirmSettleDebt(onShiftUpdated: () -> Unit = {}) {
+        val state = _uiState.value
+        val member = state.selectedMemberDetail?.member ?: return
+        val amount = state.settleDebtAmountInput.toLongOrNull()
+        if (amount == null || amount <= 0L) {
+            _uiState.update { it.copy(errorMessage = "مبلغ تسویه باید بیشتر از صفر باشد.") }
+            return
+        }
+        if (amount > member.debtBalanceToman) {
+            _uiState.update {
+                it.copy(errorMessage = "مبلغ تسویه نمی‌تواند بیشتر از بدهی فعلی (${member.debtBalanceToman.formatToman()}) باشد.")
+            }
+            return
+        }
+        if (state.settleDebtChannel == PaymentChannel.WALLET_DEDUCT && amount > member.walletBalanceToman) {
+            _uiState.update {
+                it.copy(errorMessage = "موجودی کیف پول (${member.walletBalanceToman.formatToman()}) برای این تسویه کافی نیست.")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            memberRepository.settleDebt(
+                memberId = member.id,
+                request = DebtSettlementRequest(
+                    amountToman = amount,
+                    channel = state.settleDebtChannel,
+                    note = state.settleDebtNoteInput.trim(),
+                ),
+                idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+            ).fold(
+                onSuccess = { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            showSettleDebtDialog = false,
+                            successMessage = "بدهی ${resp.member.fullName} به مبلغ ${amount.formatToman()} تسویه شد.",
                         )
                     }
                     selectMember(member.id)

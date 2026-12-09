@@ -2,6 +2,7 @@ package com.gympro.server.routes
 
 import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.CreateProductRequest
+import com.gympro.domain.dto.DebtSettlementRequest
 import com.gympro.domain.dto.ItemsResponse
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.StockInRequest
@@ -65,6 +66,26 @@ fun Route.registerSlice2Routes(
                     ) { req ->
                         walletService.topUpWalletInTx(staff.staffId, staff.role, memberId, req)
                     }
+                }
+                post("/debt-settlement") {
+                    val staff = call.requireStaff()
+                    val memberId = call.parameters["id"]!!
+                    idempotency.executeIdempotent<DebtSettlementRequest, _>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.Created,
+                    ) { req ->
+                        walletService.settleDebtInTx(staff.staffId, memberId, req)
+                    }
+                }
+                get("/debt-ledger") {
+                    val memberId = call.parameters["id"]!!
+                    val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
+                    val pageSize = call.request.queryParameters["pageSize"]?.toIntOrNull() ?: 30
+                    call.respond(
+                        HttpStatusCode.OK,
+                        walletService.getDebtLedger(memberId, page, pageSize),
+                    )
                 }
             }
 

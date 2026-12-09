@@ -233,6 +233,7 @@ data class ShiftReconciliationSummary(
     val subscriptionCashInToman: Long,
     val posCashInToman: Long,
     val walletTopUpCashInToman: Long,
+    val debtSettlementCashInToman: Long = 0L,
     val cashExpensesOutToman: Long,
     val voidCashRefundsOutToman: Long,
     val expectedCashInDrawerToman: Long,
@@ -252,6 +253,7 @@ object CashDrawerReconciler {
         var subCashIn = 0L
         var posCashIn = 0L
         var walletCashIn = 0L
+        var debtSettlementCashIn = 0L
         var expensesOut = 0L
         var refundsOut = 0L
 
@@ -261,6 +263,7 @@ object CashDrawerReconciler {
                 CashLedgerEntryType.SUBSCRIPTION_CASH_IN -> subCashIn += entry.signedAmountToman
                 CashLedgerEntryType.POS_CASH_IN -> posCashIn += entry.signedAmountToman
                 CashLedgerEntryType.WALLET_TOPUP_CASH_IN -> walletCashIn += entry.signedAmountToman
+                CashLedgerEntryType.DEBT_SETTLEMENT_CASH_IN -> debtSettlementCashIn += entry.signedAmountToman
                 CashLedgerEntryType.CASH_EXPENSE_OUT -> expensesOut += -entry.signedAmountToman
                 CashLedgerEntryType.VOID_CASH_REFUND_OUT -> refundsOut += -entry.signedAmountToman
             }
@@ -272,6 +275,7 @@ object CashDrawerReconciler {
             subscriptionCashInToman = subCashIn,
             posCashInToman = posCashIn,
             walletTopUpCashInToman = walletCashIn,
+            debtSettlementCashInToman = debtSettlementCashIn,
             cashExpensesOutToman = expensesOut,
             voidCashRefundsOutToman = refundsOut,
             expectedCashInDrawerToman = expected,

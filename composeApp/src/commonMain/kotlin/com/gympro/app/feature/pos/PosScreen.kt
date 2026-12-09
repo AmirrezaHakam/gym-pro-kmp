@@ -618,9 +618,9 @@ private fun PosCartCheckoutCard(
                             Column {
                                 Text(member.fullName, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "کیف پول: ${member.walletBalanceToman.formatToman()} • سقف نسیه: ${member.creditDebtLimitToman.formatToman()}",
+                                    "کیف پول: ${member.walletBalanceToman.formatToman()} • بدهی: ${member.debtBalanceToman.formatToman()} / سقف ${member.creditDebtLimitToman.formatToman()}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (member.debtBalanceToman > 0L) GymColors.RedFg else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -1105,9 +1105,9 @@ private fun PosMemberPickerDialog(
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Text(m.fullName, style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        "${m.memberCode} • کیف پول: ${m.walletBalanceToman.formatToman()}",
+                                        "${m.memberCode} • کیف پول: ${m.walletBalanceToman.formatToman()} • بدهی: ${m.debtBalanceToman.formatToman()}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (m.debtBalanceToman > 0L) GymColors.RedFg else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }

@@ -5,6 +5,7 @@ import com.gympro.domain.calculator.FreezeValidationResult
 import com.gympro.domain.calculator.SubscriptionValidityCalculator
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntryType
+import com.gympro.domain.model.DebtLedgerEntryType
 import com.gympro.domain.model.FreezeStatus
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceItem
@@ -20,6 +21,7 @@ import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.CreateSubscriptionResponse
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.server.db.DebtLedgerTable
 import com.gympro.server.db.InvoiceItemsTable
 import com.gympro.server.db.InvoicesTable
 import com.gympro.server.db.MembersTable
@@ -159,12 +161,17 @@ class SubscriptionService(
             )
         }
         if (debtAdded > 0L) {
-            val projected = member.walletBalanceToman - walletOut - debtAdded
-            if (projected < -member.creditDebtLimitToman) {
+            val projectedDebt = member.debtBalanceToman + debtAdded
+            if (projectedDebt > member.creditDebtLimitToman) {
                 throw AppException(
                     status = HttpStatusCode.Conflict,
-                    code = "DEBT_LIMIT_EXCEEDED",
-                    messageFa = "بدهی از سقف اعتبار مجاز عضو بیشتر می‌شود.",
+                    code = "CREDIT_LIMIT_EXCEEDED",
+                    messageFa = "مبلغ نسیه از سقف اعتبار مجاز عضو (${member.creditDebtLimitToman} تومان) بیشتر می‌شود.",
+                    details = mapOf(
+                        "creditDebtLimitToman" to member.creditDebtLimitToman.toString(),
+                        "currentDebtToman" to member.debtBalanceToman.toString(),
+                        "projectedDebtToman" to projectedDebt.toString(),
+                    ),
                 )
             }
         }
@@ -239,16 +246,20 @@ class SubscriptionService(
             )
         }
 
-        // Update wallet ledger if WALLET_DEDUCT or CREDIT_DEBT
-        var runningBalance = member.walletBalanceToman
+        if (request.payments.any { it.channel == PaymentChannel.POS_CARD }) {
+            ShiftService.syncShiftExpectedCardInTx(shiftId)
+        }
+
+        // Update wallet ledger for WALLET_DEDUCT and debt ledger for CREDIT_DEBT
+        val newWalletBalance = member.walletBalanceToman - walletOut
+        val newDebtBalance = member.debtBalanceToman + debtAdded
         if (walletOut > 0L) {
-            runningBalance -= walletOut
             WalletLedgerTable.insert {
                 it[id] = UUID.randomUUID().toString()
                 it[memberId] = member.id
                 it[entryType] = WalletLedgerEntryType.PAYMENT.name
                 it[signedAmountToman] = -walletOut
-                it[resultingBalanceToman] = runningBalance
+                it[resultingBalanceToman] = newWalletBalance
                 it[referenceInvoiceId] = invoiceId
                 it[note] = "پرداخت از کیف پول بابت ${plan.title}"
                 it[WalletLedgerTable.staffId] = staffId
@@ -256,22 +267,24 @@ class SubscriptionService(
             }
         }
         if (debtAdded > 0L) {
-            runningBalance -= debtAdded
-            WalletLedgerTable.insert {
+            DebtLedgerTable.insert {
                 it[id] = UUID.randomUUID().toString()
                 it[memberId] = member.id
-                it[entryType] = WalletLedgerEntryType.CREDIT_DEBT.name
-                it[signedAmountToman] = -debtAdded
-                it[resultingBalanceToman] = runningBalance
+                it[entryType] = DebtLedgerEntryType.CHARGE_CREDIT.name
+                it[signedAmountToman] = debtAdded
+                it[resultingDebtToman] = newDebtBalance
+                it[paymentChannel] = null
                 it[referenceInvoiceId] = invoiceId
+                it[DebtLedgerTable.shiftId] = shiftId
                 it[note] = "ثبت نسیه بابت ${plan.title}"
-                it[WalletLedgerTable.staffId] = staffId
+                it[DebtLedgerTable.staffId] = staffId
                 it[createdAtMs] = nowMs
             }
         }
         if (walletOut > 0L || debtAdded > 0L) {
             MembersTable.update({ MembersTable.id eq member.id }) {
-                it[walletBalanceToman] = runningBalance
+                if (walletOut > 0L) it[walletBalanceToman] = newWalletBalance
+                if (debtAdded > 0L) it[debtBalanceToman] = newDebtBalance
                 it[updatedAtMs] = nowMs
             }
         }

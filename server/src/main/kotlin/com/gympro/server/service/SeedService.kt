@@ -261,6 +261,9 @@ object SeedService {
             it[expectedCashToman] = closedExpectedCash
             it[actualCountedCashToman] = closedExpectedCash
             it[discrepancyToman] = 0L
+            it[expectedCardToman] = 1_200_000L
+            it[actualCardToman] = 1_200_000L
+            it[cardDiscrepancyToman] = 0L
             it[notes] = "تسویه کامل صندوق بدون مغایرت"
         }
         CashLedgerService.appendInTx(
@@ -470,6 +473,9 @@ object SeedService {
             it[expectedCashToman] = openFloat
             it[actualCountedCashToman] = null
             it[discrepancyToman] = 0L
+            it[expectedCardToman] = 0L
+            it[actualCardToman] = null
+            it[cardDiscrepancyToman] = 0L
             it[notes] = ""
         }
         CashLedgerService.appendInTx(
@@ -758,6 +764,8 @@ object SeedService {
             metadataJson = """{"shiftId":"$openShiftId","category":"SUPPLIES_RESTOCK","amountToman":$expenseAmount}""",
             timestampMs = expenseMs,
         )
+
+        ShiftService.syncShiftExpectedCardInTx(openShiftId)
     }
 
     private fun ensureStaffAccountInTx(
@@ -813,6 +821,7 @@ object SeedService {
             it[photoPath] = null
             it[notes] = "عضو نمونه نسخه دمو"
             it[MembersTable.walletBalanceToman] = walletBalanceToman
+            it[MembersTable.debtBalanceToman] = 0L
             it[MembersTable.creditDebtLimitToman] = creditDebtLimitToman
             it[isActive] = 1
             it[MembersTable.createdAtMs] = createdAtMs

@@ -57,8 +57,8 @@ class MemberAndPlanService(private val database: Database) {
                     else -> true
                 }
                 val matchesDebt = when (hasDebt) {
-                    true -> m.walletBalanceToman < 0L
-                    false -> m.walletBalanceToman >= 0L
+                    true -> m.debtBalanceToman > 0L
+                    false -> m.debtBalanceToman == 0L
                     null -> true
                 }
                 matchesQ && matchesStatus && matchesDebt
@@ -178,6 +178,7 @@ class MemberAndPlanService(private val database: Database) {
             it[photoPath] = null
             it[notes] = request.notes.trim()
             it[walletBalanceToman] = 0L
+            it[debtBalanceToman] = 0L
             it[creditDebtLimitToman] = request.creditDebtLimitToman
             it[isActive] = 1
             it[createdAtMs] = nowMs
@@ -407,6 +408,7 @@ class MemberAndPlanService(private val database: Database) {
             photoPath = this[MembersTable.photoPath],
             notes = this[MembersTable.notes],
             walletBalanceToman = this[MembersTable.walletBalanceToman],
+            debtBalanceToman = this[MembersTable.debtBalanceToman],
             creditDebtLimitToman = this[MembersTable.creditDebtLimitToman],
             isActive = this[MembersTable.isActive] == 1,
             createdAtMs = this[MembersTable.createdAtMs],

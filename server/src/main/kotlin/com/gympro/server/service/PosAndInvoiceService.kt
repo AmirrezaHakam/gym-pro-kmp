@@ -6,6 +6,7 @@ import com.gympro.domain.dto.VoidInvoiceRequest
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntryType
 import com.gympro.domain.model.CheckInStatus
+import com.gympro.domain.model.DebtLedgerEntryType
 import com.gympro.domain.model.InventoryMovementType
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceItem
@@ -21,6 +22,7 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntryType
 import com.gympro.server.db.CheckInsTable
+import com.gympro.server.db.DebtLedgerTable
 import com.gympro.server.db.InventoryMovementsTable
 import com.gympro.server.db.InvoiceItemsTable
 import com.gympro.server.db.InvoicesTable
@@ -196,15 +198,16 @@ class PosAndInvoiceService(
                 )
             }
             if (debtAdded > 0L) {
-                val projected = member.walletBalanceToman - walletOut - debtAdded
-                if (projected < -member.creditDebtLimitToman) {
+                val projectedDebt = member.debtBalanceToman + debtAdded
+                if (projectedDebt > member.creditDebtLimitToman) {
                     throw AppException(
                         status = HttpStatusCode.Conflict,
-                        code = "DEBT_LIMIT_EXCEEDED",
+                        code = "CREDIT_LIMIT_EXCEEDED",
                         messageFa = "مبلغ نسیه از سقف اعتبار مجاز عضو (${member.creditDebtLimitToman} تومان) بیشتر می‌شود.",
                         details = mapOf(
                             "creditDebtLimitToman" to member.creditDebtLimitToman.toString(),
-                            "projectedBalanceToman" to projected.toString(),
+                            "currentDebtToman" to member.debtBalanceToman.toString(),
+                            "projectedDebtToman" to projectedDebt.toString(),
                         ),
                     )
                 }
@@ -317,16 +320,20 @@ class PosAndInvoiceService(
             )
         }
 
+        if (request.payments.any { it.channel == PaymentChannel.POS_CARD }) {
+            ShiftService.syncShiftExpectedCardInTx(shiftId)
+        }
+
         if (member != null && (walletOut > 0L || debtAdded > 0L)) {
-            var runningBalance = member.walletBalanceToman
+            val newWalletBalance = member.walletBalanceToman - walletOut
+            val newDebtBalance = member.debtBalanceToman + debtAdded
             if (walletOut > 0L) {
-                runningBalance -= walletOut
                 WalletLedgerTable.insert {
                     it[id] = UUID.randomUUID().toString()
                     it[memberId] = member.id
                     it[entryType] = WalletLedgerEntryType.PAYMENT.name
                     it[signedAmountToman] = -walletOut
-                    it[resultingBalanceToman] = runningBalance
+                    it[resultingBalanceToman] = newWalletBalance
                     it[referenceInvoiceId] = invoiceId
                     it[note] = "خرید بوفه از کیف پول ($invoiceNumber)"
                     it[WalletLedgerTable.staffId] = staffId
@@ -334,21 +341,23 @@ class PosAndInvoiceService(
                 }
             }
             if (debtAdded > 0L) {
-                runningBalance -= debtAdded
-                WalletLedgerTable.insert {
+                DebtLedgerTable.insert {
                     it[id] = UUID.randomUUID().toString()
                     it[memberId] = member.id
-                    it[entryType] = WalletLedgerEntryType.CREDIT_DEBT.name
-                    it[signedAmountToman] = -debtAdded
-                    it[resultingBalanceToman] = runningBalance
+                    it[entryType] = DebtLedgerEntryType.CHARGE_CREDIT.name
+                    it[signedAmountToman] = debtAdded
+                    it[resultingDebtToman] = newDebtBalance
+                    it[paymentChannel] = null
                     it[referenceInvoiceId] = invoiceId
+                    it[DebtLedgerTable.shiftId] = shiftId
                     it[note] = "خرید نسیه بوفه ($invoiceNumber)"
-                    it[WalletLedgerTable.staffId] = staffId
+                    it[DebtLedgerTable.staffId] = staffId
                     it[createdAtMs] = nowMs + 1L
                 }
             }
             MembersTable.update({ MembersTable.id eq member.id }) {
-                it[walletBalanceToman] = runningBalance
+                if (walletOut > 0L) it[walletBalanceToman] = newWalletBalance
+                if (debtAdded > 0L) it[debtBalanceToman] = newDebtBalance
                 it[updatedAtMs] = nowMs
             }
         }
@@ -600,6 +609,7 @@ class PosAndInvoiceService(
         val currentOpenShiftId = if (hasCashPayment) ShiftService.requireOpenShiftIdInTx() else null
 
         var walletDeltaToRestore = 0L
+        var creditDebtToReverse = 0L
         for (p in originalPayments) {
             PaymentsTable.insert {
                 it[id] = UUID.randomUUID().toString()
@@ -623,8 +633,11 @@ class PosAndInvoiceService(
                 )
             }
 
-            if (p.channel == PaymentChannel.WALLET_DEDUCT || p.channel == PaymentChannel.CREDIT_DEBT) {
+            if (p.channel == PaymentChannel.WALLET_DEDUCT) {
                 walletDeltaToRestore += p.amountToman
+            }
+            if (p.channel == PaymentChannel.CREDIT_DEBT) {
+                creditDebtToReverse += p.amountToman
             }
         }
 
@@ -637,26 +650,46 @@ class PosAndInvoiceService(
         }
 
         val targetMemberId = existing.memberId
-        if (walletDeltaToRestore != 0L && targetMemberId != null) {
+        if ((walletDeltaToRestore != 0L || creditDebtToReverse > 0L) && targetMemberId != null) {
             val member = MembersTable.selectAll()
                 .where { MembersTable.id eq targetMemberId }
                 .single()
                 .toMember()
-            val newBalance = member.walletBalanceToman + walletDeltaToRestore
+            val newWalletBalance = (member.walletBalanceToman + walletDeltaToRestore).coerceAtLeast(0L)
+            val newDebtBalance = (member.debtBalanceToman - creditDebtToReverse).coerceAtLeast(0L)
             MembersTable.update({ MembersTable.id eq member.id }) {
-                it[walletBalanceToman] = newBalance
+                if (walletDeltaToRestore != 0L) it[walletBalanceToman] = newWalletBalance
+                if (creditDebtToReverse > 0L) it[debtBalanceToman] = newDebtBalance
                 it[updatedAtMs] = nowMs
             }
-            WalletLedgerTable.insert {
-                it[id] = UUID.randomUUID().toString()
-                it[memberId] = member.id
-                it[entryType] = WalletLedgerEntryType.REFUND.name
-                it[signedAmountToman] = walletDeltaToRestore
-                it[resultingBalanceToman] = newBalance
-                it[referenceInvoiceId] = invoiceId
-                it[note] = "برگشت تراکنش کیف پول بابت ابطال ${existing.invoiceNumber}: $reason"
-                it[WalletLedgerTable.staffId] = staffId
-                it[createdAtMs] = nowMs
+            if (walletDeltaToRestore != 0L) {
+                WalletLedgerTable.insert {
+                    it[id] = UUID.randomUUID().toString()
+                    it[memberId] = member.id
+                    it[entryType] = WalletLedgerEntryType.REFUND.name
+                    it[signedAmountToman] = walletDeltaToRestore
+                    it[resultingBalanceToman] = newWalletBalance
+                    it[referenceInvoiceId] = invoiceId
+                    it[note] = "برگشت تراکنش کیف پول بابت ابطال ${existing.invoiceNumber}: $reason"
+                    it[WalletLedgerTable.staffId] = staffId
+                    it[createdAtMs] = nowMs
+                }
+            }
+            if (creditDebtToReverse > 0L) {
+                val actualDebtDelta = newDebtBalance - member.debtBalanceToman
+                DebtLedgerTable.insert {
+                    it[id] = UUID.randomUUID().toString()
+                    it[memberId] = member.id
+                    it[entryType] = DebtLedgerEntryType.VOID_REVERSAL.name
+                    it[signedAmountToman] = actualDebtDelta
+                    it[resultingDebtToman] = newDebtBalance
+                    it[paymentChannel] = null
+                    it[referenceInvoiceId] = invoiceId
+                    it[DebtLedgerTable.shiftId] = existing.shiftId
+                    it[note] = "برگشت نسیه بابت ابطال ${existing.invoiceNumber}: $reason"
+                    it[DebtLedgerTable.staffId] = staffId
+                    it[createdAtMs] = nowMs + 1L
+                }
             }
         }
 
@@ -665,6 +698,17 @@ class PosAndInvoiceService(
             it[voidReason] = reason
             it[voidedByStaffId] = staffId
             it[voidedAtMs] = nowMs
+        }
+
+        if (originalPayments.any { it.channel == PaymentChannel.POS_CARD }) {
+            val invoiceShiftStatus = ShiftsTable.selectAll()
+                .where { ShiftsTable.id eq existing.shiftId }
+                .limit(1)
+                .firstOrNull()
+                ?.get(ShiftsTable.status)
+            if (invoiceShiftStatus == ShiftStatus.OPEN.name) {
+                ShiftService.syncShiftExpectedCardInTx(existing.shiftId)
+            }
         }
 
         AuditService.appendInTx(

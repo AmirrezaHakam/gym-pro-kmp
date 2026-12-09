@@ -5,6 +5,7 @@ import com.gympro.data.remote.SocketConnectionState
 import com.gympro.domain.calendar.JalaliCalendar
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntryType
+import com.gympro.domain.model.DebtLedgerEntryType
 import com.gympro.domain.model.ExpenseCategory
 import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.model.InventoryMovementType
@@ -139,8 +140,15 @@ fun CashLedgerEntryType.labelFa(): String = when (this) {
     CashLedgerEntryType.SUBSCRIPTION_CASH_IN -> "فروش نقدی اشتراک"
     CashLedgerEntryType.POS_CASH_IN -> "فروش نقدی بوفه"
     CashLedgerEntryType.WALLET_TOPUP_CASH_IN -> "شارژ نقدی کیف پول"
+    CashLedgerEntryType.DEBT_SETTLEMENT_CASH_IN -> "تسویه نقدی بدهی"
     CashLedgerEntryType.CASH_EXPENSE_OUT -> "پرداخت هزینه نقدی"
     CashLedgerEntryType.VOID_CASH_REFUND_OUT -> "استرداد نقدی ابطال"
+}
+
+fun DebtLedgerEntryType.labelFa(): String = when (this) {
+    DebtLedgerEntryType.CHARGE_CREDIT -> "ثبت نسیه"
+    DebtLedgerEntryType.SETTLE_PAYMENT -> "تسویه بدهی"
+    DebtLedgerEntryType.VOID_REVERSAL -> "برگشت ابطال فاکتور"
 }
 
 fun ShiftStatus.labelFa(): String = when (this) {
