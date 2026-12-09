@@ -13,6 +13,7 @@ import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateStaffRequest
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdatePlanRequest
@@ -75,8 +76,9 @@ data class SettingsUiState(
     val isVerifyingChain: Boolean = false,
     val lastBackup: BackupResponse? = null,
     val isBackingUp: Boolean = false,
-    // System info & password change (v1.0.1)
+    // System info & password change (v1.0.1) & System health (v1.1.0)
     val systemInfo: SystemInfoDto? = null,
+    val systemHealth: SystemHealthDto? = null,
     val showChangePasswordDialog: Boolean = false,
     val currentPasswordInput: String = "",
     val newPasswordInput: String = "",
@@ -598,6 +600,14 @@ class SettingsViewModel(
         }
     }
 
+    fun loadSystemHealth() {
+        viewModelScope.launch {
+            adminRepository.getSystemHealth().onSuccess { health ->
+                _uiState.update { it.copy(systemHealth = health) }
+            }
+        }
+    }
+
     fun triggerBackup() {
         viewModelScope.launch {
             _uiState.update { it.copy(isBackingUp = true, errorMessage = null) }
@@ -611,6 +621,7 @@ class SettingsViewModel(
                         )
                     }
                     loadAuditLogs()
+                    loadSystemHealth()
                 },
                 onFailure = { err ->
                     _uiState.update {

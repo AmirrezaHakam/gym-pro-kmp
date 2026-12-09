@@ -24,6 +24,7 @@ import com.gympro.server.service.ProductAndInventoryService
 import com.gympro.server.service.SeedService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
+import com.gympro.server.service.SystemHealthService
 import com.gympro.server.service.WalletService
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.ContentType
@@ -127,7 +128,19 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     val posAndInvoiceService = PosAndInvoiceService(dbHandle.database, broadcaster)
     val expenseService = ExpenseService(dbHandle.database, broadcaster)
     val dashboardService = DashboardService(dbHandle.database, shiftService)
-    val backupService = BackupService(dbHandle, config.backupDir)
+    val backupService = BackupService(
+        dbHandle = dbHandle,
+        backupDirPath = config.backupDir,
+        encryptionKey = config.backupEncryptionKey,
+        backupRetentionDays = config.backupRetentionDays,
+        offsiteDirPath = config.backupOffsiteDir,
+    )
+    val systemHealthService = SystemHealthService(
+        config = config,
+        dbHandle = dbHandle,
+        backupService = backupService,
+        broadcaster = broadcaster,
+    )
 
     val backupScope = if (config.enableBackupScheduler) {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).apply {
@@ -167,6 +180,12 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
 
     install(CallLogging) {
         level = Level.INFO
+        format { call ->
+            val status = call.response.status()
+            val method = call.request.httpMethod.value
+            val path = call.request.path()
+            "${status ?: "?"}: $method - $path"
+        }
     }
 
     install(SecurityHeadersPlugin)
@@ -354,6 +373,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             expenseService = expenseService,
             dashboardService = dashboardService,
             backupService = backupService,
+            systemHealthService = systemHealthService,
             broadcaster = broadcaster,
         )
 

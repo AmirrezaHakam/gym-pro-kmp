@@ -29,6 +29,7 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
@@ -140,4 +141,5 @@ interface AuditRepository {
 
 interface AdminRepository {
     suspend fun triggerBackup(idempotencyKey: String): Result<BackupResponse>
+    suspend fun getSystemHealth(): Result<SystemHealthDto>
 }

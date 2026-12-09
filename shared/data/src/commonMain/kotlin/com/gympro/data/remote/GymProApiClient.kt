@@ -37,6 +37,7 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
@@ -649,6 +650,11 @@ class GymProApiClient(
             httpClient.post("${baseUrl()}/api/v1/admin/backup") {
                 idempotencyKey?.let { header("Idempotency-Key", it) }
             }
+        }
+
+    suspend fun getSystemHealth(): SystemHealthDto =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/admin/health")
         }
 
     // --- Execution & Error Envelope Parsing ---

@@ -436,4 +436,20 @@ data class BackupResponse(
     val filename: String,
     val sizeBytes: Long,
     val createdAtMs: Long,
+    val encrypted: Boolean = false,
+)
+
+@Serializable
+data class SystemHealthDto(
+    val version: String,
+    val uptimeSeconds: Long,
+    val dbStatus: String,
+    val dbSizeBytes: Long,
+    val dbDiskFreeBytes: Long,
+    val backupDiskFreeBytes: Long,
+    val lowDiskWarning: Boolean,
+    val lastBackupAtMs: Long? = null,
+    val lastBackupEncrypted: Boolean = false,
+    val backupStatus: String,
+    val activeWebSocketClients: Int,
 )

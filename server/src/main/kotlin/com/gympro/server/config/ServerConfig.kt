@@ -17,6 +17,12 @@ data class ServerConfig(
     val seedOwnerMobile: String = System.getenv("GYM_SEED_OWNER_MOBILE") ?: "09120000001",
     val seedOwnerPassword: String? = System.getenv("GYM_SEED_OWNER_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() },
     val backupDir: String = System.getenv("GYM_BACKUP_DIR") ?: "./backups",
+    val backupEncryptionKey: String? = System.getenv("GYM_BACKUP_ENCRYPTION_KEY")?.trim()?.takeIf { it.isNotEmpty() },
+    val backupRetentionDays: Int = (System.getenv("GYM_BACKUP_RETENTION_DAYS")?.toIntOrNull() ?: 30).coerceAtLeast(1),
+    val backupOffsiteDir: String? = System.getenv("GYM_BACKUP_OFFSITE_DIR")?.trim()?.takeIf { it.isNotEmpty() },
+    val logDir: String = System.getenv("GYM_LOG_DIR")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getProperty("GYM_LOG_DIR")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "./logs",
     val enableBackupScheduler: Boolean = (System.getenv("GYM_BACKUP_SCHEDULER") ?: "true").toBoolean(),
     val corsAllowedOrigins: List<String> = parseOrigins(System.getenv("GYM_CORS_ALLOWED_ORIGINS")),
     val webDir: String? = System.getenv("GYM_WEB_DIR")?.trim()?.takeIf { it.isNotEmpty() },

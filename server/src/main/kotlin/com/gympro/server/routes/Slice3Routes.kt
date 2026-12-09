@@ -15,10 +15,14 @@ import com.gympro.server.service.DashboardService
 import com.gympro.server.service.ExpenseService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.ShiftService
+import com.gympro.server.service.SystemHealthService
 import com.gympro.server.ws.LiveMetricsBroadcaster
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.withCharset
 import io.ktor.server.auth.authenticate
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -38,33 +42,37 @@ fun Route.registerSlice3Routes(
     expenseService: ExpenseService,
     dashboardService: DashboardService,
     backupService: BackupService,
+    systemHealthService: SystemHealthService,
     broadcaster: LiveMetricsBroadcaster,
 ) {
     authenticate("auth-jwt") {
         // Real-time WebSocket hub for Owner Dashboard & Reception sync
         webSocket("/ws/v1/live") {
             call.requireStaff()
-            val initialSnapshot = dashboardService.getSnapshot()
-            val initialEvent = LiveEventDto(
-                eventId = "evt_${UUID.randomUUID()}",
-                type = "LIVE_METRICS_SNAPSHOT",
-                timestampMs = System.currentTimeMillis(),
-                payloadJson = json.encodeToString(initialSnapshot),
-            )
-            send(Frame.Text(json.encodeToString(initialEvent)))
+            broadcaster.onClientConnected()
+            val forwardJob = try {
+                val initialSnapshot = dashboardService.getSnapshot()
+                val initialEvent = LiveEventDto(
+                    eventId = "evt_${UUID.randomUUID()}",
+                    type = "LIVE_METRICS_SNAPSHOT",
+                    timestampMs = System.currentTimeMillis(),
+                    payloadJson = json.encodeToString(initialSnapshot),
+                )
+                send(Frame.Text(json.encodeToString(initialEvent)))
 
-            val forwardJob = launch {
-                broadcaster.events.collect { evt ->
-                    send(Frame.Text(json.encodeToString(evt)))
+                val job = launch {
+                    broadcaster.events.collect { evt ->
+                        send(Frame.Text(json.encodeToString(evt)))
+                    }
                 }
-            }
-            try {
                 for (frame in incoming) {
                     if (frame is Frame.Close) break
                 }
+                job
             } finally {
-                forwardJob.cancel()
+                broadcaster.onClientDisconnected()
             }
+            forwardJob.cancel()
         }
     }
 
@@ -171,7 +179,14 @@ fun Route.registerSlice3Routes(
                 }
             }
 
-            // Owner-only Online Backup
+            // Owner & Manager Admin Health
+            requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
+                get("/admin/health") {
+                    call.respond(HttpStatusCode.OK, systemHealthService.getHealth())
+                }
+            }
+
+            // Owner-only Online Backup & Diagnostics Logs
             requireRoles(StaffRole.OWNER) {
                 post("/admin/backup") {
                     val staff = call.requireStaff()
@@ -182,6 +197,15 @@ fun Route.registerSlice3Routes(
                     ) {
                         backupService.createOnlineBackup(staff.staffId)
                     }
+                }
+                get("/admin/logs/recent") {
+                    val lines = (call.request.queryParameters["lines"]?.toIntOrNull() ?: 100).coerceIn(1, 500)
+                    val logTail = systemHealthService.readRecentLogs(lines)
+                    call.respondText(
+                        text = logTail,
+                        contentType = ContentType.Text.Plain.withCharset(Charsets.UTF_8),
+                        status = HttpStatusCode.OK,
+                    )
                 }
             }
         }

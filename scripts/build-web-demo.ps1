@@ -3,8 +3,26 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $RepoRoot
 
+function Resolve-JlinkExecutable {
+    if ($env:JAVA_HOME) {
+        $candidate = Join-Path $env:JAVA_HOME "bin\jlink.exe"
+        if (Test-Path $candidate) { return $candidate }
+    }
+    $cmd = Get-Command jlink -ErrorAction SilentlyContinue
+    if ($cmd -and (Test-Path $cmd.Source)) {
+        return $cmd.Source
+    }
+    $javaPrograms = Get-ChildItem -Path "C:\Program Files\Java" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending
+    foreach ($dir in $javaPrograms) {
+        $candidate = Join-Path $dir.FullName "bin\jlink.exe"
+        if (Test-Path $candidate) { return $candidate }
+    }
+    throw "Unable to locate jlink.exe. Ensure a JDK (17+) is installed or set JAVA_HOME."
+}
+
 try {
-    Write-Host "==> 1/3 Building :server:buildFatJar and :composeApp:wasmJsBrowserDistribution ..."
+    Write-Host "==> 1/4 Building :server:buildFatJar and :composeApp:wasmJsBrowserDistribution ..."
     & .\gradlew.bat :server:buildFatJar :composeApp:wasmJsBrowserDistribution --max-workers=1 --console=plain
     if ($LASTEXITCODE -ne 0) {
         throw "Gradle build failed with exit code $LASTEXITCODE"
@@ -20,9 +38,10 @@ try {
     }
 
     $PackageDir = Join-Path $RepoRoot "build\web-demo-package"
-    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.0.2.zip"
+    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.1.0.zip"
+    $RuntimeDir = Join-Path $PackageDir "runtime"
 
-    Write-Host "==> 2/3 Assembling $PackageDir ..."
+    Write-Host "==> 2/4 Assembling $PackageDir ..."
     if (Test-Path $PackageDir) {
         Remove-Item -Path $PackageDir -Recurse -Force
     }
@@ -38,20 +57,43 @@ try {
     Copy-Item -Path (Join-Path $WebDist "*") -Destination $TargetWebDir -Recurse -Force
     Get-ChildItem -Path $TargetWebDir -Filter "*.map" -Recurse | Remove-Item -Force
 
+    $JlinkExe = Resolve-JlinkExecutable
+    Write-Host "==> 3/4 Building stripped portable JRE via $JlinkExe ..."
+    & $JlinkExe `
+        --add-modules "java.base,java.logging,java.naming,java.sql,java.management,java.instrument,jdk.crypto.ec,jdk.unsupported" `
+        --strip-debug `
+        --no-man-pages `
+        --no-header-files `
+        --compress=zip-6 `
+        --output $RuntimeDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "jlink failed with exit code $LASTEXITCODE"
+    }
+    if (-not (Test-Path (Join-Path $RuntimeDir "bin\java.exe"))) {
+        throw "Expected jlink runtime java.exe not found in $RuntimeDir"
+    }
+
     $StartBatContent = @'
 @echo off
 setlocal
 pushd "%~dp0"
 
-java -version >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] Java 17 or 21 was not found in PATH.
-    echo Please install Java 17+ JRE/JDK and try again.
-    pause
-    exit /b 1
+set "JAVA_CMD="
+if exist "%~dp0runtime\bin\java.exe" (
+    set "JAVA_CMD=%~dp0runtime\bin\java.exe"
+) else (
+    java -version >nul 2>&1
+    if errorlevel 1 (
+        echo [ERROR] Bundled runtime was not found and Java 17+ is not in PATH.
+        echo Please install Java 17+ JRE/JDK and try again.
+        pause
+        exit /b 1
+    )
+    set "JAVA_CMD=java"
 )
 
 if not exist "demo-data\backups" mkdir "demo-data\backups"
+if not exist "demo-data\logs" mkdir "demo-data\logs"
 
 set "GYM_HOST=127.0.0.1"
 set "GYM_WEB_DIR=web"
@@ -59,10 +101,11 @@ set "GYM_DEMO_SEED=true"
 set "GYM_PORT=8080"
 set "GYM_DB_URL=jdbc:sqlite:./demo-data/gym-demo.db"
 set "GYM_BACKUP_DIR=./demo-data/backups"
+set "GYM_LOG_DIR=./demo-data/logs"
 
 echo.
 echo ============================================================
-echo   GymPro Admin Web Demo (v1.0.2)
+echo   GymPro Admin Web Demo (v1.1.0)
 echo   URL : http://127.0.0.1:%GYM_PORT%
 echo   Stop: Press Ctrl+C in this window
 echo ============================================================
@@ -70,18 +113,18 @@ echo.
 
 start "" /b powershell -NoProfile -Command "$url='http://127.0.0.1:8080/health'; for($i=0; $i -lt 60; $i++){ try { $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process 'http://127.0.0.1:8080'; break } } catch {}; Start-Sleep -Milliseconds 500 }"
 
-java -jar "%~dp0gympro-server-all.jar"
+"%JAVA_CMD%" -jar "%~dp0gympro-server-all.jar"
 popd
 '@
     Set-Content -Path (Join-Path $PackageDir "start-web-demo.bat") -Value $StartBatContent -Encoding ASCII
 
     # Use pure-ASCII \uXXXX escapes so Windows PowerShell 5.1 never produces UTF-8/CP1252 mojibake
     $DemoCredentialsTemplate = @'
-GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.0.2)
+GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.1.0)
 ===========================================================
 
 Launch:
-1. Double-click start-web-demo.bat (requires Java 17+ in PATH).
+1. Double-click start-web-demo.bat (no pre-installed Java required; uses bundled runtime).
 2. Wait a few seconds for http://127.0.0.1:8080 to open automatically in your browser.
 3. Press Ctrl+C in the terminal window to stop the demo server.
 
@@ -135,7 +178,7 @@ Pre-Seeded Demo State:
         [System.Text.UTF8Encoding]::new($true)
     )
 
-    Write-Host "==> 3/3 Compressing $PackageDir contents into $ZipPath ..."
+    Write-Host "==> 4/4 Compressing $PackageDir contents into $ZipPath ..."
     Compress-Archive -Path (Join-Path $PackageDir "*") -DestinationPath $ZipPath -Force
 
     $zipInfo = Get-Item $ZipPath

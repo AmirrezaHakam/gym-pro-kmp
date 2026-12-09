@@ -41,6 +41,7 @@ import com.gympro.domain.dto.ShiftSummaryDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
+import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
@@ -886,6 +887,11 @@ class AdminRepositoryImpl(
     override suspend fun triggerBackup(idempotencyKey: String): Result<BackupResponse> =
         executeOnline(sessionManager) {
             api.triggerBackup(idempotencyKey)
+        }
+
+    override suspend fun getSystemHealth(): Result<SystemHealthDto> =
+        executeOnline(sessionManager) {
+            api.getSystemHealth()
         }
 }
 

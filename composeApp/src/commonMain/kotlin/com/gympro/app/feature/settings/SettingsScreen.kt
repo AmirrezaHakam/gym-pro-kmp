@@ -64,6 +64,7 @@ import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.formatWithSeparators
 import com.gympro.app.ui.format.labelFa
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PlanType
@@ -83,13 +84,17 @@ fun SettingsScreen(
     val canViewAuditLogs = RbacPolicy.hasPermission(actorRole, Permission.VIEW_AUDIT_LOGS)
     val canVerifyChain = RbacPolicy.hasPermission(actorRole, Permission.VERIFY_AUDIT_CHAIN)
     val canTriggerBackup = RbacPolicy.hasPermission(actorRole, Permission.TRIGGER_BACKUP)
+    val canViewSystemHealth = RbacPolicy.hasPermission(actorRole, Permission.VIEW_SYSTEM_HEALTH)
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabCount = if (canViewAuditLogs) 4 else 3
     val effectiveTab = selectedTab.coerceIn(0, tabCount - 1)
 
-    LaunchedEffect(canViewAuditLogs) {
+    LaunchedEffect(canViewAuditLogs, canViewSystemHealth) {
         viewModel.loadAll()
+        if (canViewSystemHealth) {
+            viewModel.loadSystemHealth()
+        }
         if (canViewAuditLogs) {
             viewModel.loadAuditLogs()
         }
@@ -131,11 +136,18 @@ fun SettingsScreen(
                 IconButton(
                     onClick = {
                         viewModel.loadAll()
+                        if (canViewSystemHealth) viewModel.loadSystemHealth()
                         if (canViewAuditLogs) viewModel.loadAuditLogs()
                     },
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
                 }
+            }
+        }
+
+        if (canViewSystemHealth) {
+            state.systemHealth?.let { health ->
+                SystemHealthStatusCard(health = health)
             }
         }
 
@@ -720,8 +732,9 @@ private fun AuditAndBackupTab(
 
         state.lastBackup?.let { bkp ->
             val kb = (bkp.sizeBytes / 1024L).coerceAtLeast(1L)
+            val encNote = if (bkp.encrypted) " • رمزنگاری‌شده" else ""
             StatusBadge(
-                text = "آخرین بکاپ: ${bkp.filename} (${kb.formatWithSeparators()} KB)",
+                text = "آخرین بکاپ: ${bkp.filename} (${kb.formatWithSeparators()} KB$encNote)",
                 backgroundColor = GymColors.PrimaryContainer,
                 contentColor = GymColors.OnPrimaryContainer,
             )
@@ -864,4 +877,84 @@ private fun ChangePasswordDialog(
             TextButton(onClick = onDismiss) { Text("انصراف") }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SystemHealthStatusCard(health: SystemHealthDto) {
+    val hasWarning = health.lowDiskWarning || health.backupStatus != "OK" || health.dbStatus != "ok"
+    val (badgeText, badgeBg, badgeFg) = when {
+        health.dbStatus != "ok" -> Triple("خطای دیتابیس", GymColors.RedBg, GymColors.RedFg)
+        health.lowDiskWarning -> Triple("هشدار فضای دیسک", GymColors.AmberBg, GymColors.AmberFg)
+        health.backupStatus == "MISSING" -> Triple("بدون بکاپ", GymColors.AmberBg, GymColors.AmberFg)
+        health.backupStatus == "STALE" -> Triple("بکاپ قدیمی", GymColors.AmberBg, GymColors.AmberFg)
+        else -> Triple("سالم", GymColors.EmeraldBg, GymColors.EmeraldFg)
+    }
+
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("سلامت سرور و بکاپ", style = MaterialTheme.typography.titleSmall)
+                StatusBadge(text = badgeText, backgroundColor = badgeBg, contentColor = badgeFg)
+            }
+            val freeBytes = minOf(health.dbDiskFreeBytes, health.backupDiskFreeBytes)
+            val encLabel = if (health.lastBackupEncrypted) " (رمزنگاری‌شده)" else ""
+            val backupSummary = when (health.backupStatus) {
+                "OK" -> "بکاپ: سالم$encLabel • ${health.lastBackupAtMs?.formatJalaliDateTime() ?: ""}"
+                "STALE" -> "بکاپ: قدیمی$encLabel • ${health.lastBackupAtMs?.formatJalaliDateTime() ?: ""}"
+                else -> "بکاپ: ثبت نشده"
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "دیتابیس: ${formatBytesCompact(health.dbSizeBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "فضای آزاد: ${formatBytesCompact(freeBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (health.lowDiskWarning) GymColors.AmberFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    backupSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasWarning && health.backupStatus != "OK") GymColors.AmberFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "وب‌سوکت فعال: ${health.activeWebSocketClients}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun formatBytesCompact(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val gb = 1024L * 1024L * 1024L
+    val mb = 1024L * 1024L
+    val kb = 1024L
+    return when {
+        bytes >= gb -> {
+            val tenths = (bytes * 10L) / gb
+            "${tenths / 10}.${tenths % 10} GB"
+        }
+        bytes >= mb -> "${bytes / mb} MB"
+        bytes >= kb -> "${bytes / kb} KB"
+        else -> "$bytes B"
+    }
 }

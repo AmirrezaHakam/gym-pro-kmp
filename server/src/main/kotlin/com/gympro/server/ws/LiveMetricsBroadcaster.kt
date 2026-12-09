@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 @Serializable
 data class AlertEventPayload(
@@ -44,12 +45,20 @@ data class ShiftEventPayload(
 class LiveMetricsBroadcaster(
     private val json: Json,
 ) {
+    private val activeClients = AtomicInteger(0)
+
     private val _events = MutableSharedFlow<LiveEventDto>(
         replay = 0,
         extraBufferCapacity = 256,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val events: SharedFlow<LiveEventDto> = _events.asSharedFlow()
+
+    fun onClientConnected(): Int = activeClients.incrementAndGet()
+
+    fun onClientDisconnected(): Int = activeClients.updateAndGet { (it - 1).coerceAtLeast(0) }
+
+    fun activeClientCount(): Int = activeClients.get()
 
     fun emitEvent(
         type: String,

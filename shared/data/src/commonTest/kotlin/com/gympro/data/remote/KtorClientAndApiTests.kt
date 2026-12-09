@@ -23,6 +23,7 @@ import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.StaffSummaryDto
+import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.dto.SystemInfoDto
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
@@ -511,9 +512,35 @@ class KtorClientAndApiTests {
                 "/api/v1/admin/backup" -> {
                     respond(
                         content = json.encodeToString(
-                            BackupResponse(filename = "gympro-backup-1.db", sizeBytes = 65_536L, createdAtMs = 5000L)
+                            BackupResponse(
+                                filename = "gympro-backup-1.db.enc",
+                                sizeBytes = 65_536L,
+                                createdAtMs = 5000L,
+                                encrypted = true,
+                            )
                         ),
                         status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                "/api/v1/admin/health" -> {
+                    respond(
+                        content = json.encodeToString(
+                            SystemHealthDto(
+                                version = "1.1.0",
+                                uptimeSeconds = 120L,
+                                dbStatus = "ok",
+                                dbSizeBytes = 131_072L,
+                                dbDiskFreeBytes = 10_000_000_000L,
+                                backupDiskFreeBytes = 10_000_000_000L,
+                                lowDiskWarning = false,
+                                lastBackupAtMs = 5000L,
+                                lastBackupEncrypted = true,
+                                backupStatus = "OK",
+                                activeWebSocketClients = 2,
+                            )
+                        ),
+                        status = HttpStatusCode.OK,
                         headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
                     )
                 }
@@ -546,7 +573,15 @@ class KtorClientAndApiTests {
         assertEquals(12L, verify.totalRecords)
 
         val backup = api.triggerBackup(idempotencyKey = "bkp-1")
-        assertEquals("gympro-backup-1.db", backup.filename)
+        assertEquals("gympro-backup-1.db.enc", backup.filename)
+        assertTrue(backup.encrypted)
+
+        val health = api.getSystemHealth()
+        assertEquals("1.1.0", health.version)
+        assertEquals("ok", health.dbStatus)
+        assertEquals("OK", health.backupStatus)
+        assertTrue(health.lastBackupEncrypted)
+        assertEquals(2, health.activeWebSocketClients)
 
         assertEquals(
             "ws://192.168.1.10:8080/ws/v1/live",

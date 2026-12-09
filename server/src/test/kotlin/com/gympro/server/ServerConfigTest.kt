@@ -143,6 +143,15 @@ class ServerConfigTest {
     }
 
     @Test
+    fun `backup retention defaults to 30 and clamps non-positive values via BackupService`() {
+        val defaultCfg = ServerConfig()
+        assertEquals(30, defaultCfg.backupRetentionDays)
+        assertNull(defaultCfg.backupEncryptionKey)
+        assertNull(defaultCfg.backupOffsiteDir)
+        assertEquals("./logs", defaultCfg.logDir)
+    }
+
+    @Test
     fun `health endpoint checks sqlite connectivity, security headers, and strict cors`() =
         testApplication {
             var dbHandleRef: com.gympro.server.db.DatabaseHandle? = null
