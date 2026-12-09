@@ -2,6 +2,7 @@ package com.gympro.app.feature.pos
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
@@ -25,6 +26,7 @@ import com.gympro.domain.model.Product
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,16 +82,23 @@ data class PosUiState(
     val formInitialCost: String = "0",
     val formMinAlert: String = "5",
     val formIsActive: Boolean = true,
+    val formSkuError: String? = null,
+    val formNameError: String? = null,
+    val formSalePriceError: String? = null,
 
     val stockInTarget: Product? = null,
     val stockInQtyInput: String = "",
     val stockInCostInput: String = "",
     val stockInNoteInput: String = "",
+    val stockInQtyError: String? = null,
+    val stockInCostError: String? = null,
 
     val adjustTarget: Product? = null,
     val adjustType: InventoryMovementType = InventoryMovementType.ADJUSTMENT,
     val adjustDeltaInput: String = "",
     val adjustNoteInput: String = "",
+    val adjustDeltaError: String? = null,
+    val adjustNoteError: String? = null,
 
     val movementsTarget: Product? = null,
     val movements: List<InventoryMovement> = emptyList(),
@@ -102,6 +111,8 @@ data class PosUiState(
     val selectedInvoice: Invoice? = null,
     val voidTargetInvoice: Invoice? = null,
     val voidReasonInput: String = "",
+    val voidReasonError: String? = null,
+    val showVoidInvoiceConfirmStep: Boolean = false,
 ) {
     val subtotalToman: Long
         get() = cartLines.sumOf { it.lineTotalToman }
@@ -179,7 +190,7 @@ class PosViewModel(
     // --- Register Tab ---
 
     fun onCatalogQueryChange(q: String) {
-        _uiState.update { it.copy(catalogQuery = q) }
+        _uiState.update { it.copy(catalogQuery = IranianInputValidator.normalizeDigits(q)) }
     }
 
     fun onSelectCategory(category: String?) {
@@ -197,7 +208,9 @@ class PosViewModel(
                     if (it.product.id == product.id) it.copy(qty = it.qty + 1, product = product) else it
                 }
             } else {
-                return@update state.copy(errorMessage = "حداکثر موجودی کالای «${product.name}» (${product.stockQty}) در سبد قرار دارد.")
+                return@update state.copy(
+                    errorMessage = "حداکثر موجودی کالای «${product.name}» (${product.stockQty.formatFa()}) در سبد قرار دارد.",
+                )
             }
             state.copy(cartLines = nextCart, errorMessage = null)
         }
@@ -244,10 +257,9 @@ class PosViewModel(
     }
 
     fun onDiscountChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(discountInput = value, errorMessage = null) }
-            reconcilePaymentsAfterCartChange()
-        }
+        val sanitized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(discountInput = sanitized, errorMessage = null) }
+        reconcilePaymentsAfterCartChange()
     }
 
     fun openMemberPicker() {
@@ -260,8 +272,9 @@ class PosViewModel(
     }
 
     fun onMemberSearchQueryChange(q: String) {
-        _uiState.update { it.copy(memberSearchQuery = q) }
-        searchMembersForPos(q)
+        val normalized = IranianInputValidator.normalizeDigits(q)
+        _uiState.update { it.copy(memberSearchQuery = normalized) }
+        searchMembersForPos(normalized)
     }
 
     private fun searchMembersForPos(query: String) {
@@ -309,9 +322,8 @@ class PosViewModel(
     }
 
     fun onDraftAmountChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(draftAmountInput = value, errorMessage = null) }
-        }
+        val sanitized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(draftAmountInput = sanitized, errorMessage = null) }
     }
 
     fun addPaymentRow() {
@@ -322,7 +334,7 @@ class PosViewModel(
             return
         }
         if (amount > state.remainingToPayToman) {
-            _uiState.update { it.copy(errorMessage = "مبلغ وارد شده از باقیمانده فاکتور (${state.remainingToPayToman}) بیشتر است.") }
+            _uiState.update { it.copy(errorMessage = "مبلغ وارد شده از باقیمانده فاکتور (${state.remainingToPayToman.formatToman()}) بیشتر است.") }
             return
         }
         if ((state.draftChannel == PaymentChannel.WALLET_DEDUCT || state.draftChannel == PaymentChannel.CREDIT_DEBT) &&
@@ -381,6 +393,7 @@ class PosViewModel(
 
     fun fillRemainingAndCheckout(onShiftUpdated: () -> Unit) {
         val state = _uiState.value
+        if (state.isSubmitting) return
         if (state.cartLines.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "سبد خرید خالی است.") }
             return
@@ -436,6 +449,7 @@ class PosViewModel(
 
     fun submitCheckout(onShiftUpdated: () -> Unit) {
         val state = _uiState.value
+        if (state.isSubmitting) return
         if (state.cartLines.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "سبد خرید خالی است.") }
             return
@@ -467,7 +481,7 @@ class PosViewModel(
                             discountInput = "0",
                             paymentRows = emptyList(),
                             draftAmountInput = "",
-                            successMessage = "فاکتور ${invoice.invoiceNumber} به مبلغ ${invoice.totalPayableToman} تومان ثبت شد.",
+                            successMessage = "فاکتور ${invoice.invoiceNumber} به مبلغ ${invoice.totalPayableToman.formatToman()} ثبت شد.",
                         )
                     }
                     loadProducts(includeInactive = false)
@@ -504,7 +518,7 @@ class PosViewModel(
     // --- Inventory Tab ---
 
     fun onInventoryQueryChange(q: String) {
-        _uiState.update { it.copy(inventoryQuery = q) }
+        _uiState.update { it.copy(inventoryQuery = IranianInputValidator.normalizeDigits(q)) }
     }
 
     fun onToggleLowStockOnly() {
@@ -530,6 +544,9 @@ class PosViewModel(
                 formInitialCost = "0",
                 formMinAlert = "5",
                 formIsActive = true,
+                formSkuError = null,
+                formNameError = null,
+                formSalePriceError = null,
                 errorMessage = null,
             )
         }
@@ -548,13 +565,24 @@ class PosViewModel(
                 formInitialCost = (product.wacCostToman ?: 0L).toString(),
                 formMinAlert = product.minStockAlert.toString(),
                 formIsActive = product.isActive,
+                formSkuError = null,
+                formNameError = null,
+                formSalePriceError = null,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissProductDialog() {
-        _uiState.update { it.copy(showProductDialog = false, editingProduct = null) }
+        _uiState.update {
+            it.copy(
+                showProductDialog = false,
+                editingProduct = null,
+                formSkuError = null,
+                formNameError = null,
+                formSalePriceError = null,
+            )
+        }
     }
 
     fun updateProductForm(
@@ -569,37 +597,53 @@ class PosViewModel(
     ) {
         _uiState.update { s ->
             s.copy(
-                formSku = sku ?: s.formSku,
+                formSku = sku?.let { IranianInputValidator.normalizeDigits(it) } ?: s.formSku,
                 formName = name ?: s.formName,
                 formCategory = category ?: s.formCategory,
-                formSalePrice = salePrice?.filter { it.isDigit() } ?: s.formSalePrice,
-                formInitialQty = initialQty?.filter { it.isDigit() } ?: s.formInitialQty,
-                formInitialCost = initialCost?.filter { it.isDigit() } ?: s.formInitialCost,
-                formMinAlert = minAlert?.filter { it.isDigit() } ?: s.formMinAlert,
+                formSalePrice = salePrice?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: s.formSalePrice,
+                formInitialQty = initialQty?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: s.formInitialQty,
+                formInitialCost = initialCost?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: s.formInitialCost,
+                formMinAlert = minAlert?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: s.formMinAlert,
                 formIsActive = isActive ?: s.formIsActive,
+                formSkuError = if (sku != null) null else s.formSkuError,
+                formNameError = if (name != null) null else s.formNameError,
+                formSalePriceError = if (salePrice != null) null else s.formSalePriceError,
             )
         }
     }
 
     fun saveProduct() {
         val state = _uiState.value
+        if (state.isSubmitting) return
+        val editing = state.editingProduct
+        val sku = state.formSku.trim()
         val name = state.formName.trim()
         val salePrice = state.formSalePrice.toLongOrNull()
         val minAlert = state.formMinAlert.toIntOrNull() ?: 5
-        if (name.isEmpty() || salePrice == null || salePrice < 0L) {
-            _uiState.update { it.copy(errorMessage = "نام محصول و قیمت فروش معتبر الزامی است.") }
+
+        val skuErr = if (editing == null && sku.isEmpty()) "کد کالا (SKU) الزامی است." else null
+        val nameErr = if (name.isEmpty()) "نام کالا الزامی است." else null
+        val priceErr = if (salePrice == null || salePrice < 0L) "قیمت فروش معتبر وارد کنید." else null
+
+        if (skuErr != null || nameErr != null || priceErr != null) {
+            _uiState.update {
+                it.copy(
+                    formSkuError = skuErr,
+                    formNameError = nameErr,
+                    formSalePriceError = priceErr,
+                )
+            }
             return
         }
+        val validSalePrice = salePrice ?: return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
-            val editing = state.editingProduct
             val result = if (editing == null) {
-                val sku = state.formSku.trim()
-                if (sku.isEmpty()) {
-                    _uiState.update { it.copy(isSubmitting = false, errorMessage = "کد کالا (SKU) الزامی است.") }
-                    return@launch
-                }
                 val initQty = state.formInitialQty.toIntOrNull() ?: 0
                 val initCost = state.formInitialCost.toLongOrNull() ?: 0L
                 productRepository.createProduct(
@@ -607,7 +651,7 @@ class PosViewModel(
                         sku = sku,
                         name = name,
                         category = state.formCategory,
-                        salePriceToman = salePrice,
+                        salePriceToman = validSalePrice,
                         initialStockQty = initQty,
                         initialUnitCostToman = initCost,
                         minStockAlert = minAlert,
@@ -620,7 +664,7 @@ class PosViewModel(
                     request = UpdateProductRequest(
                         name = name,
                         category = state.formCategory,
-                        salePriceToman = salePrice,
+                        salePriceToman = validSalePrice,
                         minStockAlert = minAlert,
                         isActive = state.formIsActive,
                     ),
@@ -635,6 +679,9 @@ class PosViewModel(
                             isSubmitting = false,
                             showProductDialog = false,
                             editingProduct = null,
+                            formSkuError = null,
+                            formNameError = null,
+                            formSalePriceError = null,
                             successMessage = "کالای «${saved.name}» ذخیره شد.",
                         )
                     }
@@ -654,21 +701,33 @@ class PosViewModel(
                 stockInQtyInput = "",
                 stockInCostInput = if ((product.lastCostToman ?: 0L) > 0L) product.lastCostToman.toString() else "",
                 stockInNoteInput = "",
+                stockInQtyError = null,
+                stockInCostError = null,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissStockInDialog() {
-        _uiState.update { it.copy(stockInTarget = null) }
+        _uiState.update {
+            it.copy(
+                stockInTarget = null,
+                stockInQtyError = null,
+                stockInCostError = null,
+            )
+        }
     }
 
     fun updateStockInForm(qty: String? = null, cost: String? = null, note: String? = null) {
         _uiState.update { s ->
             s.copy(
-                stockInQtyInput = qty?.filter { it.isDigit() } ?: s.stockInQtyInput,
-                stockInCostInput = cost?.filter { it.isDigit() } ?: s.stockInCostInput,
+                stockInQtyInput = qty?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: s.stockInQtyInput,
+                stockInCostInput = cost?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: s.stockInCostInput,
                 stockInNoteInput = note ?: s.stockInNoteInput,
+                stockInQtyError = if (qty != null) null else s.stockInQtyError,
+                stockInCostError = if (cost != null) null else s.stockInCostError,
             )
         }
     }
@@ -688,21 +747,28 @@ class PosViewModel(
 
     fun submitStockIn() {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val product = state.stockInTarget ?: return
         val qty = state.stockInQtyInput.toIntOrNull()
         val cost = state.stockInCostInput.toLongOrNull()
-        if (qty == null || qty <= 0 || cost == null || cost < 0L) {
-            _uiState.update { it.copy(errorMessage = "تعداد ورودی و فی خرید معتبر وارد کنید.") }
+
+        val qtyErr = if (qty == null || qty <= 0) "تعداد ورودی باید بزرگ‌تر از صفر باشد." else null
+        val costErr = if (cost == null || cost < 0L) "فی خرید معتبر وارد کنید." else null
+
+        if (qtyErr != null || costErr != null) {
+            _uiState.update { it.copy(stockInQtyError = qtyErr, stockInCostError = costErr) }
             return
         }
+        val validQty = qty ?: return
+        val validCost = cost ?: return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
             productRepository.stockIn(
                 productId = product.id,
                 request = StockInRequest(
-                    qtyAdded = qty,
-                    unitPurchaseCostToman = cost,
+                    qtyAdded = validQty,
+                    unitPurchaseCostToman = validCost,
                     note = state.stockInNoteInput.trim(),
                 ),
                 idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
@@ -712,7 +778,9 @@ class PosViewModel(
                         it.copy(
                             isSubmitting = false,
                             stockInTarget = null,
-                            successMessage = "موجودی ${updated.name} به ${updated.stockQty} افزایش یافت.",
+                            stockInQtyError = null,
+                            stockInCostError = null,
+                            successMessage = "موجودی ${updated.name} به ${updated.stockQty.formatFa()} افزایش یافت.",
                         )
                     }
                     loadProducts(includeInactive = _uiState.value.showInactiveProducts)
@@ -731,13 +799,21 @@ class PosViewModel(
                 adjustType = InventoryMovementType.ADJUSTMENT,
                 adjustDeltaInput = "",
                 adjustNoteInput = "",
+                adjustDeltaError = null,
+                adjustNoteError = null,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissAdjustDialog() {
-        _uiState.update { it.copy(adjustTarget = null) }
+        _uiState.update {
+            it.copy(
+                adjustTarget = null,
+                adjustDeltaError = null,
+                adjustNoteError = null,
+            )
+        }
     }
 
     fun updateAdjustForm(
@@ -746,31 +822,37 @@ class PosViewModel(
         note: String? = null,
     ) {
         _uiState.update { s ->
-            val sanitizedDelta = delta?.filterIndexed { idx, ch ->
-                ch.isDigit() || (idx == 0 && (ch == '-' || ch == '+'))
+            val sanitizedDelta = delta?.let { raw ->
+                IranianInputValidator.normalizeDigits(raw).filterIndexed { idx, ch ->
+                    ch.isDigit() || (idx == 0 && (ch == '-' || ch == '+'))
+                }
             } ?: s.adjustDeltaInput
             s.copy(
                 adjustType = type ?: s.adjustType,
                 adjustDeltaInput = sanitizedDelta,
                 adjustNoteInput = note ?: s.adjustNoteInput,
+                adjustDeltaError = if (delta != null) null else s.adjustDeltaError,
+                adjustNoteError = if (note != null) null else s.adjustNoteError,
             )
         }
     }
 
     fun submitAdjust() {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val product = state.adjustTarget ?: return
         val rawDelta = state.adjustDeltaInput.toIntOrNull()
         val note = state.adjustNoteInput.trim()
-        if (rawDelta == null || rawDelta == 0) {
-            _uiState.update { it.copy(errorMessage = "مقدار تغییر (مثبت یا منفی، غیرصفر) وارد کنید.") }
+
+        val deltaErr = if (rawDelta == null || rawDelta == 0) "مقدار تغییر غیرصفر وارد کنید." else null
+        val noteErr = if (note.isEmpty()) "ذکر علت تعدیل الزامی است." else null
+
+        if (deltaErr != null || noteErr != null) {
+            _uiState.update { it.copy(adjustDeltaError = deltaErr, adjustNoteError = noteErr) }
             return
         }
-        val effectiveDelta = if (state.adjustType == InventoryMovementType.WASTE && rawDelta > 0) -rawDelta else rawDelta
-        if (note.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "ذکر توضیح برای تعدیل انبار الزامی است.") }
-            return
-        }
+        val validRawDelta = rawDelta ?: return
+        val effectiveDelta = if (state.adjustType == InventoryMovementType.WASTE && validRawDelta > 0) -validRawDelta else validRawDelta
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
@@ -788,7 +870,9 @@ class PosViewModel(
                         it.copy(
                             isSubmitting = false,
                             adjustTarget = null,
-                            successMessage = "موجودی ${updated.name} به ${updated.stockQty} اصلاح شد.",
+                            adjustDeltaError = null,
+                            adjustNoteError = null,
+                            successMessage = "موجودی ${updated.name} به ${updated.stockQty.formatFa()} اصلاح شد.",
                         )
                     }
                     loadProducts(includeInactive = _uiState.value.showInactiveProducts)
@@ -877,25 +961,53 @@ class PosViewModel(
             it.copy(
                 voidTargetInvoice = invoice,
                 voidReasonInput = "",
+                voidReasonError = null,
+                showVoidInvoiceConfirmStep = false,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissVoidInvoiceDialog() {
-        _uiState.update { it.copy(voidTargetInvoice = null, voidReasonInput = "") }
+        _uiState.update {
+            it.copy(
+                voidTargetInvoice = null,
+                voidReasonInput = "",
+                voidReasonError = null,
+                showVoidInvoiceConfirmStep = false,
+            )
+        }
     }
 
     fun onVoidReasonChange(reason: String) {
-        _uiState.update { it.copy(voidReasonInput = reason) }
+        _uiState.update { it.copy(voidReasonInput = reason, voidReasonError = null) }
+    }
+
+    fun requestVoidInvoiceConfirmation() {
+        val reason = _uiState.value.voidReasonInput.trim()
+        if (reason.isEmpty()) {
+            _uiState.update { it.copy(voidReasonError = "ذکر دلیل ابطال فاکتور الزامی است.") }
+            return
+        }
+        _uiState.update { it.copy(voidReasonError = null, showVoidInvoiceConfirmStep = true) }
+    }
+
+    fun dismissVoidInvoiceConfirmation() {
+        _uiState.update { it.copy(showVoidInvoiceConfirmStep = false) }
     }
 
     fun confirmVoidInvoice(onShiftUpdated: () -> Unit) {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val target = state.voidTargetInvoice ?: return
         val reason = state.voidReasonInput.trim()
         if (reason.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "ذکر دلیل ابطال فاکتور الزامی است.") }
+            _uiState.update {
+                it.copy(
+                    voidReasonError = "ذکر دلیل ابطال فاکتور الزامی است.",
+                    showVoidInvoiceConfirmStep = false,
+                )
+            }
             return
         }
 
@@ -912,6 +1024,8 @@ class PosViewModel(
                             isSubmitting = false,
                             voidTargetInvoice = null,
                             voidReasonInput = "",
+                            voidReasonError = null,
+                            showVoidInvoiceConfirmStep = false,
                             selectedInvoice = voided,
                             successMessage = "فاکتور ${voided.invoiceNumber} با موفقیت ابطال شد و موجودی/تراکنش‌ها برگشت خورد.",
                         )
@@ -922,7 +1036,11 @@ class PosViewModel(
                 },
                 onFailure = { err ->
                     _uiState.update {
-                        it.copy(isSubmitting = false, errorMessage = err.toUserMessageFa())
+                        it.copy(
+                            isSubmitting = false,
+                            showVoidInvoiceConfirmStep = false,
+                            errorMessage = err.toUserMessageFa(),
+                        )
                     }
                 },
             )

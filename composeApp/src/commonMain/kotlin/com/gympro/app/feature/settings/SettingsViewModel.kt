@@ -2,10 +2,13 @@ package com.gympro.app.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.repository.LockerAdminRepository
 import com.gympro.data.repository.StaffAdminRepository
+import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.IdempotencyKeyGenerator
+import com.gympro.data.storage.THEME_MODE_SYSTEM
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.ChangePasswordRequest
@@ -54,10 +57,15 @@ data class SettingsUiState(
     val planMaxFreezeDays: String = "7",
     val planPriceToman: String = "1500000",
     val planIsActive: Boolean = true,
+    val planTitleError: String? = null,
+    val planDurationError: String? = null,
+    val planSessionsError: String? = null,
+    val planPriceError: String? = null,
     // Locker dialog
     val showLockerDialog: Boolean = false,
     val lockerNumberInput: String = "",
     val lockerZoneInput: String = "GENERAL",
+    val lockerNumberError: String? = null,
     // Staff dialog
     val showStaffDialog: Boolean = false,
     val staffFullName: String = "",
@@ -67,6 +75,11 @@ data class SettingsUiState(
     val staffPassword: String = "",
     val staffPin: String = "",
     val staffAllowPinSwitch: Boolean = true,
+    val staffFullNameError: String? = null,
+    val staffUsernameError: String? = null,
+    val staffMobileError: String? = null,
+    val staffPasswordError: String? = null,
+    val staffPinError: String? = null,
     // Audit logs & backup (Slice 3)
     val auditLogs: List<AuditLog> = emptyList(),
     val auditSeverityFilter: AuditSeverity? = null,
@@ -83,6 +96,9 @@ data class SettingsUiState(
     val currentPasswordInput: String = "",
     val newPasswordInput: String = "",
     val confirmPasswordInput: String = "",
+    val currentPasswordError: String? = null,
+    val newPasswordError: String? = null,
+    val confirmPasswordError: String? = null,
 )
 
 class SettingsViewModel(
@@ -93,10 +109,18 @@ class SettingsViewModel(
     private val staffAdminRepository: StaffAdminRepository,
     private val auditRepository: AuditRepository,
     private val adminRepository: AdminRepository,
+    private val appConfigStore: AppConfigStore? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    val themeMode: StateFlow<String> =
+        appConfigStore?.themeModeFlow ?: MutableStateFlow(THEME_MODE_SYSTEM).asStateFlow()
+
+    fun setThemeMode(mode: String) {
+        appConfigStore?.setThemeMode(mode)
+    }
 
     fun loadAll() {
         viewModelScope.launch {
@@ -134,6 +158,10 @@ class SettingsViewModel(
                 planMaxFreezeDays = "7",
                 planPriceToman = "1500000",
                 planIsActive = true,
+                planTitleError = null,
+                planDurationError = null,
+                planSessionsError = null,
+                planPriceError = null,
                 errorMessage = null,
             )
         }
@@ -151,6 +179,10 @@ class SettingsViewModel(
                 planMaxFreezeDays = plan.maxFreezeDays.toString(),
                 planPriceToman = plan.priceToman.toString(),
                 planIsActive = plan.isActive,
+                planTitleError = null,
+                planDurationError = null,
+                planSessionsError = null,
+                planPriceError = null,
                 errorMessage = null,
             )
         }
@@ -173,17 +205,30 @@ class SettingsViewModel(
             state.copy(
                 planTitle = title ?: state.planTitle,
                 planType = planType ?: state.planType,
-                planDurationDays = durationDays?.filter { it.isDigit() } ?: state.planDurationDays,
-                planIncludedSessions = includedSessions?.filter { it.isDigit() } ?: state.planIncludedSessions,
-                planMaxFreezeDays = maxFreezeDays?.filter { it.isDigit() } ?: state.planMaxFreezeDays,
-                planPriceToman = priceToman?.filter { it.isDigit() } ?: state.planPriceToman,
+                planDurationDays = durationDays?.let {
+                    IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }
+                } ?: state.planDurationDays,
+                planIncludedSessions = includedSessions?.let {
+                    IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }
+                } ?: state.planIncludedSessions,
+                planMaxFreezeDays = maxFreezeDays?.let {
+                    IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }
+                } ?: state.planMaxFreezeDays,
+                planPriceToman = priceToman?.let {
+                    IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }
+                } ?: state.planPriceToman,
                 planIsActive = isActive ?: state.planIsActive,
+                planTitleError = if (title != null) null else state.planTitleError,
+                planDurationError = if (durationDays != null) null else state.planDurationError,
+                planSessionsError = if (includedSessions != null || planType != null) null else state.planSessionsError,
+                planPriceError = if (priceToman != null) null else state.planPriceError,
             )
         }
     }
 
     fun savePlan() {
         val state = _uiState.value
+        if (state.isSaving) return
         val title = state.planTitle.trim()
         val duration = state.planDurationDays.toIntOrNull()
         val maxFreeze = state.planMaxFreezeDays.toIntOrNull() ?: 0
@@ -194,12 +239,22 @@ class SettingsViewModel(
             null
         }
 
-        if (title.isEmpty() || duration == null || duration <= 0 || price == null || price < 0L) {
-            _uiState.update { it.copy(errorMessage = "عنوان، مدت زمان و قیمت پلن را به درستی وارد کنید.") }
-            return
-        }
-        if (state.planType == PlanType.SESSION_PACK && (sessions == null || sessions <= 0)) {
-            _uiState.update { it.copy(errorMessage = "تعداد جلسات برای پکیج جلسه‌ای الزامی است.") }
+        val titleErr = if (title.isEmpty()) "عنوان پلن را وارد کنید." else null
+        val durationErr = if (duration == null || duration <= 0) "مدت اعتبار باید بیشتر از صفر روز باشد." else null
+        val sessionsErr = if (state.planType == PlanType.SESSION_PACK && (sessions == null || sessions <= 0)) {
+            "تعداد جلسات برای پکیج جلسه‌ای الزامی است."
+        } else null
+        val priceErr = if (price == null || price < 0L) "قیمت معتبر (به تومان) وارد کنید." else null
+
+        if (titleErr != null || durationErr != null || sessionsErr != null || priceErr != null) {
+            _uiState.update {
+                it.copy(
+                    planTitleError = titleErr,
+                    planDurationError = durationErr,
+                    planSessionsError = sessionsErr,
+                    planPriceError = priceErr,
+                )
+            }
             return
         }
 
@@ -211,10 +266,10 @@ class SettingsViewModel(
                     request = CreatePlanRequest(
                         title = title,
                         planType = state.planType,
-                        durationDays = duration,
+                        durationDays = duration!!,
                         includedSessions = sessions,
                         maxFreezeDays = maxFreeze,
-                        priceToman = price,
+                        priceToman = price!!,
                     ),
                     idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
                 )
@@ -261,6 +316,7 @@ class SettingsViewModel(
                 showLockerDialog = true,
                 lockerNumberInput = "",
                 lockerZoneInput = "GENERAL",
+                lockerNumberError = null,
                 errorMessage = null,
             )
         }
@@ -271,7 +327,12 @@ class SettingsViewModel(
     }
 
     fun onLockerNumberChange(value: String) {
-        _uiState.update { it.copy(lockerNumberInput = value) }
+        _uiState.update {
+            it.copy(
+                lockerNumberInput = IranianInputValidator.normalizeDigits(value),
+                lockerNumberError = null,
+            )
+        }
     }
 
     fun onLockerZoneChange(value: String) {
@@ -280,9 +341,10 @@ class SettingsViewModel(
 
     fun createLocker() {
         val state = _uiState.value
+        if (state.isSaving) return
         val number = state.lockerNumberInput.trim()
         if (number.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "شماره کمد الزامی است.") }
+            _uiState.update { it.copy(lockerNumberError = "شماره کمد الزامی است.") }
             return
         }
         viewModelScope.launch {
@@ -314,6 +376,7 @@ class SettingsViewModel(
     }
 
     fun toggleLockerOutOfService(locker: Locker) {
+        if (_uiState.value.isSaving) return
         val targetStatus = if (locker.status == LockerStatus.OUT_OF_SERVICE) {
             LockerStatus.AVAILABLE
         } else {
@@ -357,6 +420,11 @@ class SettingsViewModel(
                 staffPassword = "",
                 staffPin = "",
                 staffAllowPinSwitch = true,
+                staffFullNameError = null,
+                staffUsernameError = null,
+                staffMobileError = null,
+                staffPasswordError = null,
+                staffPinError = null,
                 errorMessage = null,
             )
         }
@@ -379,24 +447,52 @@ class SettingsViewModel(
             state.copy(
                 staffFullName = fullName ?: state.staffFullName,
                 staffUsername = username ?: state.staffUsername,
-                staffMobile = mobile ?: state.staffMobile,
+                staffMobile = mobile?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: state.staffMobile,
                 staffRole = role ?: state.staffRole,
                 staffPassword = password ?: state.staffPassword,
-                staffPin = pin?.filter { it.isDigit() } ?: state.staffPin,
+                staffPin = pin?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }.take(6) }
+                    ?: state.staffPin,
                 staffAllowPinSwitch = allowPinSwitch ?: state.staffAllowPinSwitch,
+                staffFullNameError = if (fullName != null) null else state.staffFullNameError,
+                staffUsernameError = if (username != null) null else state.staffUsernameError,
+                staffMobileError = if (mobile != null) null else state.staffMobileError,
+                staffPasswordError = if (password != null) null else state.staffPasswordError,
+                staffPinError = if (pin != null || role != null) null else state.staffPinError,
             )
         }
     }
 
     fun createStaff() {
         val state = _uiState.value
+        if (state.isSaving) return
         val fullName = state.staffFullName.trim()
         val username = state.staffUsername.trim()
-        val mobile = state.staffMobile.trim()
+        val mobile = IranianInputValidator.normalizeDigits(state.staffMobile.trim())
         val password = state.staffPassword
-        if (fullName.isEmpty() || username.isEmpty() || mobile.isEmpty() || password.length < 4) {
+        val pin = IranianInputValidator.normalizeDigits(state.staffPin.trim())
+
+        val nameErr = if (fullName.isEmpty()) "نام و نام خانوادگی الزامی است." else null
+        val userErr = if (username.length < 3) "نام کاربری حداقل باید ۳ کاراکتر باشد." else null
+        val mobileErr = if (!IranianInputValidator.isValidMobile(mobile)) {
+            "شماره موبایل معتبر (مثلاً ۰۹۱۲۳۴۵۶۷۸۹) وارد کنید."
+        } else null
+        val passErr = if (!IranianInputValidator.isStrongPassword(password)) {
+            "رمز عبور باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد."
+        } else null
+        val pinErr = if (state.staffRole != StaffRole.OWNER && pin.isNotEmpty() && (pin.length !in 4..6 || pin.any { !it.isDigit() })) {
+            "پین باید ۴ تا ۶ رقم باشد."
+        } else null
+
+        if (nameErr != null || userErr != null || mobileErr != null || passErr != null || pinErr != null) {
             _uiState.update {
-                it.copy(errorMessage = "نام، نام کاربری، موبایل و رمز عبور (حداقل ۴ کاراکتر) الزامی است.")
+                it.copy(
+                    staffFullNameError = nameErr,
+                    staffUsernameError = userErr,
+                    staffMobileError = mobileErr,
+                    staffPasswordError = passErr,
+                    staffPinError = pinErr,
+                )
             }
             return
         }
@@ -410,7 +506,7 @@ class SettingsViewModel(
                     mobile = mobile,
                     role = state.staffRole,
                     password = password,
-                    pin = state.staffPin.takeIf { it.isNotBlank() },
+                    pin = pin.takeIf { it.isNotBlank() },
                     allowPinSwitch = if (state.staffRole == StaffRole.OWNER) false else state.staffAllowPinSwitch,
                 ),
                 idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
@@ -435,6 +531,7 @@ class SettingsViewModel(
     }
 
     fun unlockStaff(staff: StaffSummaryDto) {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             staffAdminRepository.unlockStaff(
@@ -465,6 +562,9 @@ class SettingsViewModel(
                 currentPasswordInput = "",
                 newPasswordInput = "",
                 confirmPasswordInput = "",
+                currentPasswordError = null,
+                newPasswordError = null,
+                confirmPasswordError = null,
                 errorMessage = null,
             )
         }
@@ -484,24 +584,32 @@ class SettingsViewModel(
                 currentPasswordInput = current ?: it.currentPasswordInput,
                 newPasswordInput = newPass ?: it.newPasswordInput,
                 confirmPasswordInput = confirm ?: it.confirmPasswordInput,
+                currentPasswordError = if (current != null) null else it.currentPasswordError,
+                newPasswordError = if (newPass != null) null else it.newPasswordError,
+                confirmPasswordError = if (confirm != null || newPass != null) null else it.confirmPasswordError,
             )
         }
     }
 
     fun submitChangePassword() {
         val state = _uiState.value
-        if (state.currentPasswordInput.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "رمز عبور فعلی را وارد کنید.") }
-            return
-        }
-        if (!IranianInputValidator.isStrongPassword(state.newPasswordInput)) {
+        if (state.isSaving) return
+        val curErr = if (state.currentPasswordInput.isEmpty()) "رمز عبور فعلی را وارد کنید." else null
+        val newErr = if (!IranianInputValidator.isStrongPassword(state.newPasswordInput)) {
+            "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد."
+        } else null
+        val confErr = if (state.newPasswordInput != state.confirmPasswordInput) {
+            "تکرار رمز عبور با رمز عبور جدید مطابقت ندارد."
+        } else null
+
+        if (curErr != null || newErr != null || confErr != null) {
             _uiState.update {
-                it.copy(errorMessage = "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.")
+                it.copy(
+                    currentPasswordError = curErr,
+                    newPasswordError = newErr,
+                    confirmPasswordError = confErr,
+                )
             }
-            return
-        }
-        if (state.newPasswordInput != state.confirmPasswordInput) {
-            _uiState.update { it.copy(errorMessage = "تکرار رمز عبور با رمز عبور جدید مطابقت ندارد.") }
             return
         }
 
@@ -579,12 +687,12 @@ class SettingsViewModel(
                             isVerifyingChain = false,
                             auditVerifyResult = resp,
                             successMessage = if (resp.valid) {
-                                "زنجیره SHA-256 لاگ حسابرسی معتبر است (${resp.totalRecords} رکورد)."
+                                "زنجیره SHA-256 لاگ حسابرسی معتبر است (${resp.totalRecords.formatFa()} رکورد)."
                             } else {
                                 null
                             },
                             errorMessage = if (!resp.valid) {
-                                "خطای اصالت زنجیره در ردیف ${resp.brokenAtSequence ?: "?"}: ${resp.message}"
+                                "خطای اصالت زنجیره در ردیف ${(resp.brokenAtSequence ?: 0L).formatFa()}: ${resp.message}"
                             } else {
                                 null
                             },

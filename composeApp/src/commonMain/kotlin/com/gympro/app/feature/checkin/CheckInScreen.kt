@@ -3,11 +3,13 @@ package com.gympro.app.feature.checkin
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,11 +21,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.ExitToApp
-import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -48,16 +55,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gympro.app.ui.components.ConfirmDestructiveActionDialog
 import com.gympro.app.ui.components.EmptyStateView
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.LoadingStateView
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.components.subscriptionStatusColors
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.formatJalaliDate
 import com.gympro.app.ui.format.formatJalaliDateTime
-import com.gympro.app.ui.format.labelFa
+import com.gympro.app.ui.format.isExpiringSoon
+import com.gympro.app.ui.format.subscriptionBadgeLabelFa
+import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.MemberSummaryDto
@@ -67,6 +80,7 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
+import kotlin.time.Clock
 
 @Composable
 fun CheckInScreen(
@@ -78,86 +92,110 @@ fun CheckInScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val canVoid = RbacPolicy.hasPermission(actorRole, Permission.VOID_CHECKIN)
     val activeCheckInByMemberId = state.activeCheckIns.associateBy { it.checkIn.memberId }
+    val nowMs = Clock.System.now().toEpochMilliseconds()
 
     LaunchedEffect(Unit) {
         viewModel.refreshAll()
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        state.errorMessage?.let {
-            InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
-        }
-        state.successMessage?.let {
-            InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 600.dp
+        val outerPadding = if (isCompact) 12.dp else 16.dp
 
-        if (expanded) {
-            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                MemberSearchPane(
-                    state = state,
-                    activeCheckInByMemberId = activeCheckInByMemberId,
-                    onSearchChange = viewModel::onSearchQueryChange,
-                    onRefresh = viewModel::refreshAll,
-                    onCheckInClick = viewModel::openCheckInDialog,
-                    modifier = Modifier.weight(0.54f).fillMaxHeight(),
-                )
-                ActiveCheckInsPane(
-                    state = state,
-                    canVoid = canVoid,
-                    onCheckOut = viewModel::checkOut,
-                    onVoid = viewModel::openVoidDialog,
-                    modifier = Modifier.weight(0.46f).fillMaxHeight(),
-                )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(outerPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            state.errorMessage?.let {
+                InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item {
-                    SearchHeader(
-                        query = state.searchQuery,
-                        onQueryChange = viewModel::onSearchQueryChange,
+            state.successMessage?.let {
+                InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
+            }
+
+            if (expanded) {
+                Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MemberSearchPane(
+                        state = state,
+                        nowMs = nowMs,
+                        activeCheckInByMemberId = activeCheckInByMemberId,
+                        onSearchChange = viewModel::onSearchQueryChange,
+                        onSearchSubmit = viewModel::submitSearchEnter,
                         onRefresh = viewModel::refreshAll,
+                        onCheckInClick = viewModel::openCheckInDialog,
+                        modifier = Modifier.weight(0.54f).fillMaxHeight(),
+                    )
+                    ActiveCheckInsPane(
+                        state = state,
+                        canVoid = canVoid,
+                        onCheckOut = viewModel::checkOut,
+                        onVoid = viewModel::openVoidDialog,
+                        modifier = Modifier.weight(0.46f).fillMaxHeight(),
                     )
                 }
-                item {
-                    Text(
-                        text = "حاضرین باشگاه (${state.activeCheckIns.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-                if (state.activeCheckIns.isEmpty()) {
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     item {
-                        EmptyStateView(title = "در حال حاضر عضوی داخل باشگاه نیست")
-                    }
-                } else {
-                    items(state.activeCheckIns, key = { it.checkIn.id }) { item ->
-                        ActiveCheckInCard(
-                            item = item,
-                            canVoid = canVoid,
-                            isSubmitting = state.isSubmitting,
-                            onCheckOut = { viewModel.checkOut(item.checkIn.id) },
-                            onVoid = { viewModel.openVoidDialog(item) },
+                        SearchHeader(
+                            query = state.searchQuery,
+                            onQueryChange = viewModel::onSearchQueryChange,
+                            onSearchSubmit = viewModel::submitSearchEnter,
+                            onRefresh = viewModel::refreshAll,
                         )
                     }
-                }
-                item {
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text(
-                        text = "جستجو و ثبت ورود اعضا",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-                if (state.searchResults.isEmpty()) {
-                    item { EmptyStateView(title = "عضوی یافت نشد") }
-                } else {
-                    items(state.searchResults, key = { it.member.id }) { summary ->
-                        MemberCheckInRow(
-                            summary = summary,
-                            activeCheckIn = activeCheckInByMemberId[summary.member.id],
-                            onCheckInClick = { viewModel.openCheckInDialog(summary) },
+                    item {
+                        Text(
+                            text = "حاضرین باشگاه (${state.activeCheckIns.size.formatFa()})",
+                            style = MaterialTheme.typography.titleMedium,
                         )
+                    }
+                    if (state.activeCheckIns.isEmpty()) {
+                        item {
+                            EmptyStateView(
+                                title = "در حال حاضر عضوی داخل باشگاه نیست",
+                                subtitle = "با جستجوی نام یا شماره موبایل عضو، ورود جدید ثبت کنید.",
+                                icon = Icons.Default.HowToReg,
+                            )
+                        }
+                    } else {
+                        items(state.activeCheckIns, key = { it.checkIn.id }) { item ->
+                            ActiveCheckInCard(
+                                item = item,
+                                canVoid = canVoid,
+                                isSubmitting = state.isSubmitting,
+                                onCheckOut = { viewModel.checkOut(item.checkIn.id) },
+                                onVoid = { viewModel.openVoidDialog(item) },
+                            )
+                        }
+                    }
+                    item {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = "جستجو و ثبت ورود اعضا",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    if (state.searchResults.isEmpty()) {
+                        item {
+                            EmptyStateView(
+                                title = "عضوی یافت نشد",
+                                subtitle = "عبارت جستجو را تغییر دهید یا از بخش اعضا عضو جدید ثبت کنید.",
+                                icon = Icons.Default.Groups,
+                            )
+                        }
+                    } else {
+                        items(state.searchResults, key = { it.member.id }) { summary ->
+                            MemberCheckInRow(
+                                summary = summary,
+                                nowMs = nowMs,
+                                isCompact = isCompact,
+                                activeCheckIn = activeCheckInByMemberId[summary.member.id],
+                                onCheckInClick = { viewModel.openCheckInDialog(summary) },
+                            )
+                        }
                     }
                 }
             }
@@ -167,6 +205,7 @@ fun CheckInScreen(
     if (state.showCheckInDialog) {
         CheckInDialog(
             state = state,
+            nowMs = nowMs,
             availableLockers = viewModel.availableLockers(),
             onDismiss = viewModel::dismissCheckInDialog,
             onSelectSubscription = viewModel::onSelectSubscription,
@@ -177,14 +216,26 @@ fun CheckInScreen(
     }
 
     state.voidTarget?.let { target ->
-        VoidCheckInDialog(
-            target = target,
-            reason = state.voidReason,
-            isSubmitting = state.isSubmitting,
-            onReasonChange = viewModel::onVoidReasonChange,
-            onDismiss = viewModel::dismissVoidDialog,
-            onConfirm = viewModel::confirmVoid,
-        )
+        if (state.showVoidConfirmStep) {
+            ConfirmDestructiveActionDialog(
+                title = "تایید نهایی لغو ورود",
+                message = "آیا از لغو ورود «${target.memberName}» مطمئن هستید؟ در صورت کسر جلسه، ۱ جلسه بازگردانده شده و کمد آزاد می‌شود.",
+                confirmLabel = "بله، لغو شود",
+                isProcessing = state.isSubmitting,
+                onConfirm = viewModel::confirmVoid,
+                onDismiss = viewModel::dismissVoidConfirmation,
+            )
+        } else {
+            VoidCheckInDialog(
+                target = target,
+                reason = state.voidReason,
+                reasonError = state.voidReasonError,
+                isSubmitting = state.isSubmitting,
+                onReasonChange = viewModel::onVoidReasonChange,
+                onDismiss = viewModel::dismissVoidDialog,
+                onConfirm = viewModel::requestVoidConfirmation,
+            )
+        }
     }
 }
 
@@ -192,6 +243,7 @@ fun CheckInScreen(
 private fun SearchHeader(
     query: String,
     onQueryChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     Row(
@@ -204,10 +256,22 @@ private fun SearchHeader(
             onValueChange = onQueryChange,
             placeholder = { Text("جستجوی نام، موبایل یا کد عضویت...") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "پاک کردن جستجو")
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onRefresh) {
+        IconButton(
+            onClick = onRefresh,
+            modifier = Modifier.size(48.dp),
+        ) {
             Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
         }
     }
@@ -216,8 +280,10 @@ private fun SearchHeader(
 @Composable
 private fun MemberSearchPane(
     state: CheckInUiState,
+    nowMs: Long,
     activeCheckInByMemberId: Map<String, ActiveCheckInDto>,
     onSearchChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
     onRefresh: () -> Unit,
     onCheckInClick: (MemberSummaryDto) -> Unit,
     modifier: Modifier = Modifier,
@@ -229,7 +295,12 @@ private fun MemberSearchPane(
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("پذیرش و ثبت ورود سریع", style = MaterialTheme.typography.titleMedium)
-            SearchHeader(query = state.searchQuery, onQueryChange = onSearchChange, onRefresh = onRefresh)
+            SearchHeader(
+                query = state.searchQuery,
+                onQueryChange = onSearchChange,
+                onSearchSubmit = onSearchSubmit,
+                onRefresh = onRefresh,
+            )
 
             if (state.isLoading && state.searchResults.isEmpty()) {
                 LoadingStateView()
@@ -237,12 +308,15 @@ private fun MemberSearchPane(
                 EmptyStateView(
                     title = "عضوی با این مشخصات یافت نشد",
                     subtitle = "از بخش اعضا می‌توانید عضو جدید ثبت کنید.",
+                    icon = Icons.Default.Groups,
                 )
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.searchResults, key = { it.member.id }) { summary ->
                         MemberCheckInRow(
                             summary = summary,
+                            nowMs = nowMs,
+                            isCompact = false,
                             activeCheckIn = activeCheckInByMemberId[summary.member.id],
                             onCheckInClick = { onCheckInClick(summary) },
                         )
@@ -276,11 +350,11 @@ private fun ActiveCheckInsPane(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "حاضرین باشگاه (${state.activeCheckIns.size})",
+                    text = "حاضرین باشگاه (${state.activeCheckIns.size.formatFa()})",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusBadge(
-                    text = "کمد آزاد: $availableCount از $totalCount",
+                    text = "کمد آزاد: ${availableCount.formatFa()} از ${totalCount.formatFa()}",
                     backgroundColor = GymColors.SlateBg,
                     contentColor = GymColors.SlateFg,
                 )
@@ -290,6 +364,7 @@ private fun ActiveCheckInsPane(
                 EmptyStateView(
                     title = "هیچ عضوی در حال حاضر داخل نیست",
                     subtitle = "برای ثبت ورود، عضو را از پنل جستجو انتخاب کنید.",
+                    icon = Icons.Default.HowToReg,
                 )
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -308,9 +383,12 @@ private fun ActiveCheckInsPane(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemberCheckInRow(
     summary: MemberSummaryDto,
+    nowMs: Long,
+    isCompact: Boolean,
     activeCheckIn: ActiveCheckInDto?,
     onCheckInClick: () -> Unit,
 ) {
@@ -319,74 +397,119 @@ private fun MemberCheckInRow(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(summary.member.fullName, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = summary.member.memberCode,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = summary.member.mobile,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (sub != null) {
-                    val (bg, fg) = subscriptionStatusColors(sub.status)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        StatusBadge(text = "${sub.planTitleSnapshot} (${sub.status.labelFa()})", backgroundColor = bg, contentColor = fg)
-                        val sessionLabel = sub.remainingSessions?.let { "$it جلسه" }
-                            ?: "تا ${sub.effectiveEndsAtMs.formatJalaliDate()}"
-                        Text(sessionLabel, style = MaterialTheme.typography.labelSmall)
+                        Text(summary.member.fullName, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = summary.member.memberCode.toPersianDigits(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                } else {
-                    StatusBadge(
-                        text = "بدون اشتراک فعال",
-                        backgroundColor = GymColors.RedBg,
-                        contentColor = GymColors.RedFg,
+                    Text(
+                        text = summary.member.mobile.toPersianDigits(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (sub != null) {
+                        val expiringSoon = sub.isExpiringSoon(nowMs)
+                        val (bg, fg) = subscriptionStatusColors(sub.status, expiringSoon)
+                        val badgeLabel = subscriptionBadgeLabelFa(sub, nowMs)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            StatusBadge(
+                                text = "${sub.planTitleSnapshot} ($badgeLabel)",
+                                backgroundColor = bg,
+                                contentColor = fg,
+                            )
+                            val sessionLabel = sub.remainingSessions?.let { "${it.formatFa()} جلسه" }
+                                ?: "تا ${sub.effectiveEndsAtMs.formatJalaliDate()}"
+                            Text(
+                                text = sessionLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
+                    } else {
+                        StatusBadge(
+                            text = "بدون اشتراک فعال",
+                            backgroundColor = GymColors.RedBg,
+                            contentColor = GymColors.RedFg,
+                        )
+                    }
+                }
+
+                if (!isCompact) {
+                    Spacer(Modifier.width(8.dp))
+                    MemberCheckInActionControl(
+                        activeCheckIn = activeCheckIn,
+                        memberActive = summary.member.isActive,
+                        onCheckInClick = onCheckInClick,
                     )
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
-            if (activeCheckIn != null) {
-                val presentLabel = activeCheckIn.lockerNumber?.let { "حاضر در باشگاه • کمد $it" } ?: "حاضر در باشگاه"
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = GymColors.SlateBg,
-                    border = BorderStroke(1.dp, GymColors.SlateFg.copy(alpha = 0.25f)),
-                ) {
-                    Text(
-                        text = presentLabel,
-                        color = GymColors.SlateFg,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                }
-            } else {
-                Button(
-                    onClick = onCheckInClick,
-                    enabled = summary.member.isActive,
-                    shape = RoundedCornerShape(8.dp),
-                ) {
-                    Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("ثبت ورود")
-                }
+            if (isCompact) {
+                MemberCheckInActionControl(
+                    activeCheckIn = activeCheckIn,
+                    memberActive = summary.member.isActive,
+                    onCheckInClick = onCheckInClick,
+                    fillWidth = true,
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun MemberCheckInActionControl(
+    activeCheckIn: ActiveCheckInDto?,
+    memberActive: Boolean,
+    onCheckInClick: () -> Unit,
+    fillWidth: Boolean = false,
+) {
+    if (activeCheckIn != null) {
+        val presentLabel = activeCheckIn.lockerNumber?.let {
+            "حاضر در باشگاه • کمد ${it.toPersianDigits()}"
+        } ?: "حاضر در باشگاه"
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = GymColors.SlateBg,
+            border = BorderStroke(1.dp, GymColors.SlateFg.copy(alpha = 0.25f)),
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+        ) {
+            Text(
+                text = presentLabel,
+                color = GymColors.SlateFg,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    } else {
+        Button(
+            onClick = onCheckInClick,
+            enabled = memberActive,
+            shape = RoundedCornerShape(8.dp),
+            modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .defaultMinSize(minHeight = 48.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("ثبت ورود")
         }
     }
 }
@@ -409,7 +532,7 @@ private fun ActiveCheckInCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(item.memberName, style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = "ورود: ${item.checkIn.checkedInAtMs.formatJalaliDateTime()}",
@@ -419,7 +542,7 @@ private fun ActiveCheckInCard(
                 }
                 if (item.lockerNumber != null) {
                     StatusBadge(
-                        text = "کمد ${item.lockerNumber}",
+                        text = "کمد ${item.lockerNumber!!.toPersianDigits()}",
                         backgroundColor = GymColors.PrimaryContainer,
                         contentColor = GymColors.OnPrimaryContainer,
                     )
@@ -427,7 +550,7 @@ private fun ActiveCheckInCard(
             }
 
             val subInfo = buildString {
-                item.remainingSessions?.let { append("جلسات باقی‌مانده: $it  •  ") }
+                item.remainingSessions?.let { append("جلسات باقی‌مانده: ${it.formatFa()}  •  ") }
                 append("پایان اعتبار: ${item.effectiveEndsAtMs.formatJalaliDate()}")
             }
             Text(subInfo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -439,10 +562,10 @@ private fun ActiveCheckInCard(
                 Button(
                     onClick = onCheckOut,
                     enabled = !isSubmitting,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     shape = RoundedCornerShape(8.dp),
                 ) {
-                    Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("خروج")
                 }
@@ -452,6 +575,7 @@ private fun ActiveCheckInCard(
                         enabled = !isSubmitting,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = GymColors.RedFg),
                         shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -467,6 +591,7 @@ private fun ActiveCheckInCard(
 @Composable
 private fun CheckInDialog(
     state: CheckInUiState,
+    nowMs: Long,
     availableLockers: List<Locker>,
     onDismiss: () -> Unit,
     onSelectSubscription: (String) -> Unit,
@@ -476,7 +601,7 @@ private fun CheckInDialog(
 ) {
     val detail = state.selectedMemberDetail
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSubmitting) onDismiss() },
         title = { Text(detail?.let { "ثبت ورود: ${it.member.fullName}" } ?: "در حال دریافت اطلاعات...") },
         text = {
             if (detail == null) {
@@ -491,10 +616,13 @@ private fun CheckInDialog(
                         Text("این عضو هیچ اشتراکی ندارد.", color = GymColors.RedFg)
                     } else {
                         detail.subscriptions.forEach { sub ->
-                            val (bg, fg) = subscriptionStatusColors(sub.status)
+                            val expiringSoon = sub.isExpiringSoon(nowMs)
+                            val (bg, fg) = subscriptionStatusColors(sub.status, expiringSoon)
+                            val badgeLabel = subscriptionBadgeLabelFa(sub, nowMs)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clickable { onSelectSubscription(sub.id) }
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -507,11 +635,11 @@ private fun CheckInDialog(
                                     Text(sub.planTitleSnapshot, fontWeight = FontWeight.Bold)
                                     val desc = buildString {
                                         append("تا ${sub.effectiveEndsAtMs.formatJalaliDate()}")
-                                        sub.remainingSessions?.let { append(" • $it جلسه") }
+                                        sub.remainingSessions?.let { append(" • ${it.formatFa()} جلسه") }
                                     }
                                     Text(desc, style = MaterialTheme.typography.bodySmall)
                                 }
-                                StatusBadge(sub.status.labelFa(), bg, fg)
+                                StatusBadge(badgeLabel, bg, fg)
                             }
                         }
                     }
@@ -525,12 +653,14 @@ private fun CheckInDialog(
                             selected = state.selectedLockerId == null,
                             onClick = { onSelectLocker(null) },
                             label = { Text("بدون کمد") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         )
                         availableLockers.forEach { locker ->
                             FilterChip(
                                 selected = state.selectedLockerId == locker.id,
                                 onClick = { onSelectLocker(locker.id) },
-                                label = { Text(locker.lockerNumber) },
+                                label = { Text(locker.lockerNumber.toPersianDigits()) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             )
                         }
                     }
@@ -540,6 +670,7 @@ private fun CheckInDialog(
                         onValueChange = onNotesChange,
                         label = { Text("یادداشت (اختیاری)") },
                         singleLine = true,
+                        enabled = !state.isSubmitting,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -552,12 +683,22 @@ private fun CheckInDialog(
             Button(
                 onClick = onConfirm,
                 enabled = detail != null && !state.isSubmitting && detail.subscriptions.isNotEmpty(),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(if (activeSubExists) "تایید و ثبت ورود" else "ارسال درخواست ورود")
+                LoadingButtonContent(
+                    isLoading = state.isSubmitting,
+                    label = if (activeSubExists) "تایید و ثبت ورود" else "ارسال درخواست ورود",
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -566,18 +707,19 @@ private fun CheckInDialog(
 private fun VoidCheckInDialog(
     target: ActiveCheckInDto,
     reason: String,
+    reasonError: String?,
     isSubmitting: Boolean,
     onReasonChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text("لغو ورود ${target.memberName}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "با لغو ورود، کمد آزاد شده و در صورت کسر جلسه، ۱ جلسه به اشتراک بازمی‌گردد.",
+                    "با لغو ورود، کمد آزاد شده و در صورت کسر جلسه، ۱ جلسه به اشتراک بازمی‌گردد.".toPersianDigits(),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
@@ -585,6 +727,9 @@ private fun VoidCheckInDialog(
                     onValueChange = onReasonChange,
                     label = { Text("دلیل لغو ورود (الزامی)") },
                     singleLine = false,
+                    enabled = !isSubmitting,
+                    isError = reasonError != null,
+                    supportingText = reasonError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -592,14 +737,21 @@ private fun VoidCheckInDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                enabled = !isSubmitting && reason.isNotBlank(),
+                enabled = !isSubmitting,
                 colors = ButtonDefaults.buttonColors(containerColor = GymColors.RedFg),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text("تایید لغو ورود")
+                Text("ادامه و تایید لغو")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }

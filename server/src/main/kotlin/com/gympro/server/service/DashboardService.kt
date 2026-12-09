@@ -1,6 +1,7 @@
 package com.gympro.server.service
 
 import com.gympro.domain.calculator.CashDrawerReconciler
+import com.gympro.domain.dto.DailyTrendPointDto
 import com.gympro.domain.dto.ExpiringSubscriptionDto
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
 import com.gympro.domain.dto.LowStockProductDto
@@ -31,6 +32,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -153,6 +155,8 @@ class DashboardService(
                     "مغایرت صندوق در شیفت «${s.title}»: ${abs(s.discrepancyToman)} تومان $dir"
                 }
 
+            val weeklyTrend = computeWeeklyTrendInTx(todayTehran = LocalDate.now(tehranZone), tehranZone = tehranZone)
+
             OwnerDashboardDto(
                 snapshot = snapshot,
                 activeShift = activeShift,
@@ -166,7 +170,54 @@ class DashboardService(
                 expiringSubscriptions = expiringSubs,
                 lowStockProducts = lowStock,
                 recentShiftAlerts = shiftAlerts,
+                weeklyTrend = weeklyTrend,
                 generatedAtMs = nowMs,
+            )
+        }
+    }
+
+    private fun computeWeeklyTrendInTx(
+        todayTehran: LocalDate,
+        tehranZone: ZoneId,
+    ): List<DailyTrendPointDto> {
+        val oldestDay = todayTehran.minusDays(6)
+        val weekStartMs = oldestDay.atStartOfDay(tehranZone).toInstant().toEpochMilli()
+        val weekEndMs = todayTehran.plusDays(1).atStartOfDay(tehranZone).toInstant().toEpochMilli() - 1L
+
+        val revenueByBucket = LongArray(7)
+        val checkInsByBucket = IntArray(7)
+
+        InvoicesTable.selectAll()
+            .where {
+                (InvoicesTable.status eq InvoiceStatus.PAID.name) and
+                    (InvoicesTable.createdAtMs greaterEq weekStartMs) and
+                    (InvoicesTable.createdAtMs lessEq weekEndMs)
+            }
+            .forEach { inv ->
+                val bucket = ((inv[InvoicesTable.createdAtMs] - weekStartMs) / MS_PER_DAY).toInt()
+                if (bucket in 0..6) {
+                    revenueByBucket[bucket] += inv[InvoicesTable.totalPayableToman]
+                }
+            }
+
+        CheckInsTable.selectAll()
+            .where {
+                (CheckInsTable.status neq CheckInStatus.VOIDED.name) and
+                    (CheckInsTable.checkedInAtMs greaterEq weekStartMs) and
+                    (CheckInsTable.checkedInAtMs lessEq weekEndMs)
+            }
+            .forEach { chk ->
+                val bucket = ((chk[CheckInsTable.checkedInAtMs] - weekStartMs) / MS_PER_DAY).toInt()
+                if (bucket in 0..6) {
+                    checkInsByBucket[bucket] += 1
+                }
+            }
+
+        return (0..6).map { idx ->
+            DailyTrendPointDto(
+                dateEpochMs = weekStartMs + idx.toLong() * MS_PER_DAY,
+                revenueToman = revenueByBucket[idx],
+                checkInsCount = checkInsByBucket[idx],
             )
         }
     }

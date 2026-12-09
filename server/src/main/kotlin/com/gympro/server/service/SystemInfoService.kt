@@ -37,7 +37,7 @@ object SystemInfoService {
         val version = manifestAttrs?.getValue("Implementation-Version")
             ?.takeIf { it.isNotBlank() }
             ?: pkgVersion?.takeIf { it.isNotBlank() }
-            ?: "1.2.0"
+            ?: "1.3.0"
         val buildTimestamp = manifestAttrs?.getValue("Build-Timestamp")
             ?.takeIf { it.isNotBlank() }
             ?: "dev"

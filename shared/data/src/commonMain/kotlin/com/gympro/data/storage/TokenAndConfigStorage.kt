@@ -1,6 +1,9 @@
 package com.gympro.data.storage
 
 import com.gympro.domain.dto.StaffSummaryDto
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlin.random.Random
 
@@ -21,8 +24,11 @@ interface TokenStore {
 }
 
 interface AppConfigStore {
+    val themeModeFlow: StateFlow<String>
     fun getServerBaseUrl(): String
     fun setServerBaseUrl(url: String)
+    fun getThemeMode(): String
+    fun setThemeMode(mode: String)
     fun getOrCreateDeviceId(): String
     fun getDeviceName(): String
 }
@@ -54,10 +60,13 @@ class InMemoryTokenStore(
 
 class InMemoryAppConfigStore(
     initialBaseUrl: String = "http://127.0.0.1:8080",
+    initialThemeMode: String = THEME_MODE_SYSTEM,
     private val deviceId: String = IdempotencyKeyGenerator.newUuidV4(),
     private val deviceName: String = "GymPro-Test-Device",
 ) : AppConfigStore {
     private var baseUrl: String = normalizeBaseUrl(initialBaseUrl)
+    private val _themeModeFlow = MutableStateFlow(normalizeThemeMode(initialThemeMode))
+    override val themeModeFlow: StateFlow<String> = _themeModeFlow.asStateFlow()
 
     override fun getServerBaseUrl(): String = baseUrl
 
@@ -65,9 +74,25 @@ class InMemoryAppConfigStore(
         baseUrl = normalizeBaseUrl(url)
     }
 
+    override fun getThemeMode(): String = _themeModeFlow.value
+
+    override fun setThemeMode(mode: String) {
+        _themeModeFlow.value = normalizeThemeMode(mode)
+    }
+
     override fun getOrCreateDeviceId(): String = deviceId
 
     override fun getDeviceName(): String = deviceName
+}
+
+const val THEME_MODE_SYSTEM = "SYSTEM"
+const val THEME_MODE_LIGHT = "LIGHT"
+const val THEME_MODE_DARK = "DARK"
+
+fun normalizeThemeMode(raw: String?): String = when (raw?.trim()?.uppercase()) {
+    THEME_MODE_LIGHT -> THEME_MODE_LIGHT
+    THEME_MODE_DARK -> THEME_MODE_DARK
+    else -> THEME_MODE_SYSTEM
 }
 
 fun normalizeBaseUrl(raw: String): String {

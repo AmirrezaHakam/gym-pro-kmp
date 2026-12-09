@@ -19,6 +19,7 @@ import com.gympro.domain.model.ExpensePaidFrom
 import com.gympro.domain.repository.ExpenseRepository
 import com.gympro.domain.repository.ReportRepository
 import com.gympro.domain.repository.ShiftRepository
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,11 +43,17 @@ data class ShiftUiState(
     val expenseCategory: ExpenseCategory = ExpenseCategory.SUPPLIES_RESTOCK,
     val expenseAmountInput: String = "",
     val expensePaidFrom: ExpensePaidFrom = ExpensePaidFrom.CASH_DRAWER,
+    val expenseTitleError: String? = null,
+    val expenseAmountError: String? = null,
     // Close shift reconciliation dialog
     val showCloseShiftDialog: Boolean = false,
+    val showCloseShiftConfirmStep: Boolean = false,
     val countedCashInput: String = "",
     val actualCardInput: String = "",
     val closeShiftNotes: String = "",
+    val countedCashError: String? = null,
+    val actualCardError: String? = null,
+    val closeShiftNotesError: String? = null,
     // Financial reports & Excel CSV exports
     val reportPeriodDays: Int = 30,
     val financialSummary: FinancialSummaryReportDto? = null,
@@ -118,13 +125,21 @@ class ShiftViewModel(
                 expenseCategory = ExpenseCategory.SUPPLIES_RESTOCK,
                 expenseAmountInput = "",
                 expensePaidFrom = ExpensePaidFrom.CASH_DRAWER,
+                expenseTitleError = null,
+                expenseAmountError = null,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissExpenseDialog() {
-        _uiState.update { it.copy(showExpenseDialog = false) }
+        _uiState.update {
+            it.copy(
+                showExpenseDialog = false,
+                expenseTitleError = null,
+                expenseAmountError = null,
+            )
+        }
     }
 
     fun updateExpenseForm(
@@ -137,20 +152,34 @@ class ShiftViewModel(
             state.copy(
                 expenseTitle = title ?: state.expenseTitle,
                 expenseCategory = category ?: state.expenseCategory,
-                expenseAmountInput = amountInput?.filter { it.isDigit() } ?: state.expenseAmountInput,
+                expenseAmountInput = amountInput?.let {
+                    IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }
+                } ?: state.expenseAmountInput,
                 expensePaidFrom = paidFrom ?: state.expensePaidFrom,
+                expenseTitleError = if (title != null) null else state.expenseTitleError,
+                expenseAmountError = if (amountInput != null) null else state.expenseAmountError,
             )
         }
     }
 
     fun submitExpense(onShiftChanged: () -> Unit) {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val title = state.expenseTitle.trim()
         val amount = state.expenseAmountInput.toLongOrNull()
-        if (title.isEmpty() || amount == null || amount <= 0L) {
-            _uiState.update { it.copy(errorMessage = "عنوان هزینه و مبلغ معتبر (بزرگ‌تر از صفر) را وارد کنید.") }
+
+        val titleErr = if (title.isEmpty()) "شرح هزینه الزامی است." else null
+        val amountErr = if (amount == null || amount <= 0L) "مبلغ معتبر (بزرگ‌تر از صفر) وارد کنید." else null
+        if (titleErr != null || amountErr != null) {
+            _uiState.update {
+                it.copy(
+                    expenseTitleError = titleErr,
+                    expenseAmountError = amountErr,
+                )
+            }
             return
         }
+        val validAmount = amount ?: return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
@@ -158,7 +187,7 @@ class ShiftViewModel(
                 request = CreateExpenseRequest(
                     title = title,
                     category = state.expenseCategory,
-                    amountToman = amount,
+                    amountToman = validAmount,
                     paidFrom = state.expensePaidFrom,
                 ),
                 idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
@@ -168,6 +197,8 @@ class ShiftViewModel(
                         it.copy(
                             isSubmitting = false,
                             showExpenseDialog = false,
+                            expenseTitleError = null,
+                            expenseAmountError = null,
                             successMessage = "هزینه «${created.title}» (${created.amountToman.formatToman()}) ثبت شد.",
                         )
                     }
@@ -192,45 +223,119 @@ class ShiftViewModel(
         _uiState.update {
             it.copy(
                 showCloseShiftDialog = true,
+                showCloseShiftConfirmStep = false,
                 countedCashInput = expectedCash.toString(),
                 actualCardInput = expectedCard.toString(),
                 closeShiftNotes = "",
+                countedCashError = null,
+                actualCardError = null,
+                closeShiftNotesError = null,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissCloseShiftDialog() {
-        _uiState.update { it.copy(showCloseShiftDialog = false) }
+        _uiState.update {
+            it.copy(
+                showCloseShiftDialog = false,
+                showCloseShiftConfirmStep = false,
+                countedCashError = null,
+                actualCardError = null,
+                closeShiftNotesError = null,
+            )
+        }
     }
 
     fun onCountedCashChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(countedCashInput = value) }
+        val sanitized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update {
+            it.copy(
+                countedCashInput = sanitized,
+                countedCashError = null,
+                closeShiftNotesError = null,
+            )
         }
     }
 
     fun onActualCardChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(actualCardInput = value) }
+        val sanitized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update {
+            it.copy(
+                actualCardInput = sanitized,
+                actualCardError = null,
+                closeShiftNotesError = null,
+            )
         }
     }
 
     fun onCloseShiftNotesChange(value: String) {
-        _uiState.update { it.copy(closeShiftNotes = value) }
+        _uiState.update { it.copy(closeShiftNotes = value, closeShiftNotesError = null) }
+    }
+
+    fun requestCloseShiftConfirmation() {
+        val state = _uiState.value
+        val shift = state.currentShift ?: return
+        val counted = state.countedCashInput.toLongOrNull()
+        val actualCard = state.actualCardInput.toLongOrNull()
+
+        val cashErr = if (counted == null || counted < 0L) "مبلغ شمارش‌شده صندوق معتبر نیست." else null
+        val cardErr = if (actualCard == null || actualCard < 0L) "مبلغ گزارش کارتخوان معتبر نیست." else null
+        val hasDiscrepancy = counted != null && actualCard != null &&
+            (counted != shift.liveExpectedCashToman || actualCard != shift.shift.expectedCardToman)
+        val notesErr = if (hasDiscrepancy && state.closeShiftNotes.trim().isEmpty()) {
+            "در صورت وجود مغایرت نقدی یا کارتخوان، ثبت دلیل الزامی است."
+        } else null
+
+        if (cashErr != null || cardErr != null || notesErr != null) {
+            _uiState.update {
+                it.copy(
+                    countedCashError = cashErr,
+                    actualCardError = cardErr,
+                    closeShiftNotesError = notesErr,
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                countedCashError = null,
+                actualCardError = null,
+                closeShiftNotesError = null,
+                showCloseShiftConfirmStep = true,
+            )
+        }
+    }
+
+    fun dismissCloseShiftConfirmation() {
+        _uiState.update { it.copy(showCloseShiftConfirmStep = false) }
     }
 
     fun submitCloseShift(onShiftClosed: () -> Unit) {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val shift = state.currentShift ?: return
         val counted = state.countedCashInput.toLongOrNull()
-        if (counted == null || counted < 0L) {
-            _uiState.update { it.copy(errorMessage = "مبلغ شمارش‌شده صندوق معتبر نیست.") }
+        val actualCard = state.actualCardInput.toLongOrNull()
+        if (counted == null || counted < 0L || actualCard == null || actualCard < 0L) {
+            _uiState.update {
+                it.copy(
+                    showCloseShiftConfirmStep = false,
+                    countedCashError = if (counted == null || counted < 0L) "مبلغ شمارش‌شده صندوق معتبر نیست." else null,
+                    actualCardError = if (actualCard == null || actualCard < 0L) "مبلغ گزارش کارتخوان معتبر نیست." else null,
+                )
+            }
             return
         }
-        val actualCard = state.actualCardInput.toLongOrNull()
-        if (actualCard == null || actualCard < 0L) {
-            _uiState.update { it.copy(errorMessage = "مبلغ گزارش کارتخوان معتبر نیست.") }
+        val hasDiscrepancy = counted != shift.liveExpectedCashToman || actualCard != shift.shift.expectedCardToman
+        if (hasDiscrepancy && state.closeShiftNotes.trim().isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    showCloseShiftConfirmStep = false,
+                    closeShiftNotesError = "در صورت وجود مغایرت نقدی یا کارتخوان، ثبت دلیل الزامی است.",
+                )
+            }
             return
         }
 
@@ -262,6 +367,10 @@ class ShiftViewModel(
                         it.copy(
                             isSubmitting = false,
                             showCloseShiftDialog = false,
+                            showCloseShiftConfirmStep = false,
+                            countedCashError = null,
+                            actualCardError = null,
+                            closeShiftNotesError = null,
                             successMessage = "شیفت «${closed.shift.title}» بسته شد ($cashNote، $cardNote).",
                         )
                     }
@@ -270,7 +379,11 @@ class ShiftViewModel(
                 },
                 onFailure = { err ->
                     _uiState.update {
-                        it.copy(isSubmitting = false, errorMessage = err.toUserMessageFa())
+                        it.copy(
+                            isSubmitting = false,
+                            showCloseShiftConfirmStep = false,
+                            errorMessage = err.toUserMessageFa(),
+                        )
                     }
                 },
             )

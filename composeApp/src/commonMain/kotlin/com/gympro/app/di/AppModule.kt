@@ -53,6 +53,7 @@ fun appModule(): Module = module {
             staffAdminRepository = get(),
             auditRepository = get(),
             adminRepository = get(),
+            appConfigStore = get(),
         )
     }
 }

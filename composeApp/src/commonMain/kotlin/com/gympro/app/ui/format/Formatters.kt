@@ -16,9 +16,46 @@ import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.StaffRole
+import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntryType
 import kotlin.math.abs
+
+private const val MS_PER_DAY = 86_400_000L
+
+private val PERSIAN_DIGITS = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+
+private val JALALI_MONTH_NAMES = arrayOf(
+    "فروردین",
+    "اردیبهشت",
+    "خرداد",
+    "تیر",
+    "مرداد",
+    "شهریور",
+    "مهر",
+    "آبان",
+    "آذر",
+    "دی",
+    "بهمن",
+    "اسفند",
+)
+
+fun String.toPersianDigits(): String {
+    if (isEmpty()) return this
+    return buildString(length) {
+        for (ch in this@toPersianDigits) {
+            when (ch) {
+                in '0'..'9' -> append(PERSIAN_DIGITS[ch - '0'])
+                in '٠'..'٩' -> append(PERSIAN_DIGITS[ch - '٠'])
+                else -> append(ch)
+            }
+        }
+    }
+}
+
+fun Int.formatFa(): String = toLong().formatWithSeparators()
+
+fun Long.formatFa(): String = formatWithSeparators()
 
 fun Long.formatWithSeparators(): String {
     val negative = this < 0L
@@ -32,17 +69,34 @@ fun Long.formatWithSeparators(): String {
                 append(',')
             }
         }
-    }.reversed()
+    }.reversed().toPersianDigits()
     return if (negative) "-$grouped" else grouped
 }
 
 fun Long.formatToman(): String = "${formatWithSeparators()} تومان"
 
 fun Long.formatJalaliDate(): String =
-    JalaliCalendar.toJalali(this).date.formatIsoLike()
+    JalaliCalendar.toJalali(this).date.formatIsoLike().toPersianDigits()
 
 fun Long.formatJalaliDateTime(): String =
-    JalaliCalendar.toJalali(this).formatDateTime()
+    JalaliCalendar.toJalali(this).formatDateTime().toPersianDigits()
+
+fun Long.formatJalaliShortDayLabel(): String {
+    val date = JalaliCalendar.toJalali(this).date
+    val monthName = JALALI_MONTH_NAMES.getOrNull(date.month - 1) ?: date.month.toString()
+    return "${date.day.toString().toPersianDigits()} $monthName"
+}
+
+fun Subscription.isExpiringSoon(nowMs: Long): Boolean {
+    if (status != SubscriptionStatus.ACTIVE) return false
+    val daysWindowMs = 3L * MS_PER_DAY
+    val nearEnd = (effectiveEndsAtMs - nowMs) <= daysWindowMs
+    val lowSessions = remainingSessions?.let { it <= 2 } ?: false
+    return nearEnd || lowSessions
+}
+
+fun subscriptionBadgeLabelFa(sub: Subscription, nowMs: Long): String =
+    if (sub.isExpiringSoon(nowMs)) "رو به اتمام" else sub.status.labelFa()
 
 fun StaffRole.labelFa(): String = when (this) {
     StaffRole.OWNER -> "مالک / مدیر کل"
@@ -58,7 +112,7 @@ fun PlanType.labelFa(): String = when (this) {
 
 fun SubscriptionStatus.labelFa(): String = when (this) {
     SubscriptionStatus.ACTIVE -> "فعال"
-    SubscriptionStatus.FROZEN -> "فریز شده"
+    SubscriptionStatus.FROZEN -> "فریز"
     SubscriptionStatus.EXPIRED -> "منقضی"
     SubscriptionStatus.DEPLETED -> "اتمام جلسات"
     SubscriptionStatus.CANCELED -> "لغو شده"

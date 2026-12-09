@@ -12,12 +12,17 @@ import com.gympro.data.local.GymLocalCache
 import com.gympro.data.local.RoomGymLocalCache
 import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.IdempotencyKeyGenerator
+import com.gympro.data.storage.THEME_MODE_SYSTEM
 import com.gympro.data.storage.TokenSession
 import com.gympro.data.storage.TokenStore
 import com.gympro.data.storage.normalizeBaseUrl
+import com.gympro.data.storage.normalizeThemeMode
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -124,12 +129,24 @@ class AndroidTokenStore(
 class AndroidAppConfigStore(context: Context) : AppConfigStore {
     private val prefs = context.applicationContext
         .getSharedPreferences("gympro_app_config", Context.MODE_PRIVATE)
+    private val _themeModeFlow = MutableStateFlow(
+        normalizeThemeMode(prefs.getString(KEY_THEME_MODE, THEME_MODE_SYSTEM))
+    )
+    override val themeModeFlow: StateFlow<String> = _themeModeFlow.asStateFlow()
 
     override fun getServerBaseUrl(): String =
         prefs.getString(KEY_SERVER_URL, null) ?: DEFAULT_ANDROID_URL
 
     override fun setServerBaseUrl(url: String) {
         prefs.edit().putString(KEY_SERVER_URL, normalizeBaseUrl(url)).apply()
+    }
+
+    override fun getThemeMode(): String = _themeModeFlow.value
+
+    override fun setThemeMode(mode: String) {
+        val normalized = normalizeThemeMode(mode)
+        _themeModeFlow.value = normalized
+        prefs.edit().putString(KEY_THEME_MODE, normalized).apply()
     }
 
     override fun getOrCreateDeviceId(): String {
@@ -144,6 +161,7 @@ class AndroidAppConfigStore(context: Context) : AppConfigStore {
 
     private companion object {
         const val KEY_SERVER_URL = "server_base_url"
+        const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DEVICE_ID = "device_id"
         const val DEFAULT_ANDROID_URL = "http://10.0.2.2:8080"
     }

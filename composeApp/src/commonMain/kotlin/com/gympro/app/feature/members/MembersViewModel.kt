@@ -2,6 +2,7 @@ package com.gympro.app.feature.members
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
@@ -25,6 +26,7 @@ import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.SubscriptionRepository
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,16 +51,21 @@ data class MembersUiState(
     val formNotes: String = "",
     val formCreditDebtLimit: String = "0",
     val formIsActive: Boolean = true,
+    val formFullNameError: String? = null,
+    val formMobileError: String? = null,
+    val formNationalCodeError: String? = null,
     // Sell Subscription dialog
     val showSellSubDialog: Boolean = false,
     val activePlans: List<MembershipPlan> = emptyList(),
     val selectedPlanId: String? = null,
     val selectedPaymentChannel: PaymentChannel = PaymentChannel.CASH,
     val discountInput: String = "0",
+    val discountError: String? = null,
     // Freeze dialog
     val freezeTargetSub: Subscription? = null,
     val freezeDaysInput: String = "5",
     val freezeReasonInput: String = "",
+    val freezeDaysError: String? = null,
     // Wallet & top-up dialog
     val walletLedger: List<WalletLedgerEntry> = emptyList(),
     val debtLedger: List<DebtLedgerEntry> = emptyList(),
@@ -67,11 +74,13 @@ data class MembersUiState(
     val topUpBonusInput: String = "0",
     val topUpChannel: PaymentChannel = PaymentChannel.CASH,
     val topUpNoteInput: String = "",
+    val topUpAmountError: String? = null,
     // Debt settlement dialog
     val showSettleDebtDialog: Boolean = false,
     val settleDebtAmountInput: String = "",
     val settleDebtChannel: PaymentChannel = PaymentChannel.CASH,
     val settleDebtNoteInput: String = "",
+    val settleDebtAmountError: String? = null,
 )
 
 class MembersViewModel(
@@ -85,7 +94,8 @@ class MembersViewModel(
     fun loadMembers() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingList = true, errorMessage = null) }
-            memberRepository.searchMembers(query = _uiState.value.searchQuery, page = 1, pageSize = 50).fold(
+            val normalizedQuery = IranianInputValidator.normalizeDigits(_uiState.value.searchQuery.trim())
+            memberRepository.searchMembers(query = normalizedQuery, page = 1, pageSize = 50).fold(
                 onSuccess = { page ->
                     _uiState.update { it.copy(members = page.items, isLoadingList = false) }
                 },
@@ -101,6 +111,15 @@ class MembersViewModel(
     fun onSearchQueryChange(q: String) {
         _uiState.update { it.copy(searchQuery = q) }
         loadMembers()
+    }
+
+    fun submitSearchEnter() {
+        val current = _uiState.value.members
+        if (current.size == 1) {
+            selectMember(current.first().member.id)
+        } else {
+            loadMembers()
+        }
     }
 
     fun selectMember(memberId: String) {
@@ -177,6 +196,9 @@ class MembersViewModel(
                 formNotes = "",
                 formCreditDebtLimit = "0",
                 formIsActive = true,
+                formFullNameError = null,
+                formMobileError = null,
+                formNationalCodeError = null,
                 errorMessage = null,
             )
         }
@@ -193,6 +215,9 @@ class MembersViewModel(
                 formNotes = member.notes,
                 formCreditDebtLimit = member.creditDebtLimitToman.toString(),
                 formIsActive = member.isActive,
+                formFullNameError = null,
+                formMobileError = null,
+                formNationalCodeError = null,
                 errorMessage = null,
             )
         }
@@ -213,23 +238,47 @@ class MembersViewModel(
         _uiState.update { state ->
             state.copy(
                 formFullName = fullName ?: state.formFullName,
-                formMobile = mobile ?: state.formMobile,
-                formNationalCode = nationalCode ?: state.formNationalCode,
+                formMobile = mobile?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }.take(11) }
+                    ?: state.formMobile,
+                formNationalCode = nationalCode?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() }.take(10) }
+                    ?: state.formNationalCode,
                 formNotes = notes ?: state.formNotes,
-                formCreditDebtLimit = creditDebtLimit?.filter { it.isDigit() } ?: state.formCreditDebtLimit,
+                formCreditDebtLimit = creditDebtLimit?.let { IranianInputValidator.normalizeDigits(it).filter { ch -> ch.isDigit() } }
+                    ?: state.formCreditDebtLimit,
                 formIsActive = isActive ?: state.formIsActive,
+                formFullNameError = if (fullName != null) null else state.formFullNameError,
+                formMobileError = if (mobile != null) null else state.formMobileError,
+                formNationalCodeError = if (nationalCode != null) null else state.formNationalCodeError,
             )
         }
     }
 
     fun saveMember(actorRole: StaffRole) {
         val state = _uiState.value
+        if (state.isSaving) return
         val fullName = state.formFullName.trim()
-        val mobile = state.formMobile.trim()
-        if (fullName.isEmpty() || mobile.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "نام کامل و شماره موبایل عضو الزامی است.") }
+        val mobile = IranianInputValidator.normalizeDigits(state.formMobile.trim())
+        val nationalCode = IranianInputValidator.normalizeDigits(state.formNationalCode.trim())
+
+        val nameErr = if (fullName.isEmpty()) "نام و نام خانوادگی عضو الزامی است." else null
+        val mobileErr = if (!IranianInputValidator.isValidMobile(mobile)) {
+            "شماره موبایل معتبر ۱۱ رقمی (مثلاً ۰۹۱۲۳۴۵۶۷۸۹) وارد کنید."
+        } else null
+        val natErr = if (nationalCode.isNotEmpty() && (nationalCode.length != 10 || nationalCode.any { it !in '0'..'9' })) {
+            "کد ملی باید ۱۰ رقم باشد."
+        } else null
+
+        if (nameErr != null || mobileErr != null || natErr != null) {
+            _uiState.update {
+                it.copy(
+                    formFullNameError = nameErr,
+                    formMobileError = mobileErr,
+                    formNationalCodeError = natErr,
+                )
+            }
             return
         }
+
         val debtLimit = state.formCreditDebtLimit.toLongOrNull() ?: 0L
         val canManageCreditOrStatus = RbacPolicy.hasPermission(actorRole, Permission.APPROVE_CREDIT_OR_BONUS)
 
@@ -241,7 +290,7 @@ class MembersViewModel(
                     request = CreateMemberRequest(
                         fullName = fullName,
                         mobile = mobile,
-                        nationalCode = state.formNationalCode.trim().ifEmpty { null },
+                        nationalCode = nationalCode.ifEmpty { null },
                         notes = state.formNotes.trim(),
                         creditDebtLimitToman = if (canManageCreditOrStatus) debtLimit else 0L,
                     ),
@@ -253,7 +302,7 @@ class MembersViewModel(
                     request = UpdateMemberRequest(
                         fullName = fullName,
                         mobile = mobile,
-                        nationalCode = state.formNationalCode.trim().ifEmpty { null },
+                        nationalCode = nationalCode.ifEmpty { null },
                         notes = state.formNotes.trim(),
                         creditDebtLimitToman = if (canManageCreditOrStatus) debtLimit else null,
                         isActive = if (canManageCreditOrStatus) state.formIsActive else null,
@@ -290,6 +339,7 @@ class MembersViewModel(
                 showSellSubDialog = true,
                 selectedPaymentChannel = PaymentChannel.CASH,
                 discountInput = "0",
+                discountError = null,
                 errorMessage = null,
             )
         }
@@ -316,7 +366,7 @@ class MembersViewModel(
     }
 
     fun onSelectPlan(planId: String) {
-        _uiState.update { it.copy(selectedPlanId = planId) }
+        _uiState.update { it.copy(selectedPlanId = planId, discountError = null) }
     }
 
     fun onSelectPaymentChannel(channel: PaymentChannel) {
@@ -324,13 +374,13 @@ class MembersViewModel(
     }
 
     fun onDiscountChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(discountInput = value) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(discountInput = normalized, discountError = null) }
     }
 
     fun confirmSellSubscription(onShiftUpdated: () -> Unit = {}) {
         val state = _uiState.value
+        if (state.isSaving) return
         val memberId = state.selectedMemberDetail?.member?.id ?: return
         val plan = state.activePlans.firstOrNull { it.id == state.selectedPlanId }
         if (plan == null) {
@@ -339,7 +389,7 @@ class MembersViewModel(
         }
         val discount = state.discountInput.toLongOrNull() ?: 0L
         if (discount < 0L || discount > plan.priceToman) {
-            _uiState.update { it.copy(errorMessage = "مبلغ تخفیف نمی‌تواند بیشتر از قیمت پلن باشد.") }
+            _uiState.update { it.copy(discountError = "مبلغ تخفیف نمی‌تواند بیشتر از قیمت پلن باشد.") }
             return
         }
         val payable = plan.priceToman - discount
@@ -391,19 +441,19 @@ class MembersViewModel(
                 freezeTargetSub = sub,
                 freezeDaysInput = "5",
                 freezeReasonInput = "",
+                freezeDaysError = null,
                 errorMessage = null,
             )
         }
     }
 
     fun dismissFreezeDialog() {
-        _uiState.update { it.copy(freezeTargetSub = null) }
+        _uiState.update { it.copy(freezeTargetSub = null, freezeDaysError = null) }
     }
 
     fun onFreezeDaysChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(freezeDaysInput = value) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(freezeDaysInput = normalized, freezeDaysError = null) }
     }
 
     fun onFreezeReasonChange(value: String) {
@@ -412,10 +462,16 @@ class MembersViewModel(
 
     fun confirmFreeze() {
         val state = _uiState.value
+        if (state.isSaving) return
         val sub = state.freezeTargetSub ?: return
         val days = state.freezeDaysInput.toIntOrNull()
+        val remainingQuota = (sub.maxFreezeDays - sub.usedFreezeDays).coerceAtLeast(0)
         if (days == null || days <= 0) {
-            _uiState.update { it.copy(errorMessage = "تعداد روز فریز باید بیشتر از صفر باشد.") }
+            _uiState.update { it.copy(freezeDaysError = "تعداد روز فریز باید بیشتر از صفر باشد.") }
+            return
+        }
+        if (days > remainingQuota) {
+            _uiState.update { it.copy(freezeDaysError = "حداکثر سهمیه فریز باقی‌مانده ${remainingQuota.formatFa()} روز است.") }
             return
         }
 
@@ -431,7 +487,7 @@ class MembersViewModel(
                         it.copy(
                             isSaving = false,
                             freezeTargetSub = null,
-                            successMessage = "اشتراک به مدت $days روز فریز شد.",
+                            successMessage = "اشتراک به مدت ${days.formatFa()} روز فریز شد.",
                         )
                     }
                     selectMember(sub.memberId)
@@ -451,6 +507,7 @@ class MembersViewModel(
     }
 
     fun unfreezeSubscription(sub: Subscription) {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             subscriptionRepository.unfreezeSubscription(
@@ -484,6 +541,7 @@ class MembersViewModel(
                 topUpBonusInput = "0",
                 topUpChannel = PaymentChannel.CASH,
                 topUpNoteInput = "",
+                topUpAmountError = null,
                 errorMessage = null,
             )
         }
@@ -494,15 +552,13 @@ class MembersViewModel(
     }
 
     fun onTopUpAmountChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(topUpAmountInput = value) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(topUpAmountInput = normalized, topUpAmountError = null) }
     }
 
     fun onTopUpBonusChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(topUpBonusInput = value) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(topUpBonusInput = normalized) }
     }
 
     fun onTopUpChannelChange(channel: PaymentChannel) {
@@ -515,10 +571,11 @@ class MembersViewModel(
 
     fun confirmWalletTopUp(actorRole: StaffRole, onShiftUpdated: () -> Unit = {}) {
         val state = _uiState.value
+        if (state.isSaving) return
         val member = state.selectedMemberDetail?.member ?: return
         val amount = state.topUpAmountInput.toLongOrNull()
         if (amount == null || amount <= 0L) {
-            _uiState.update { it.copy(errorMessage = "مبلغ شارژ باید بیشتر از صفر باشد.") }
+            _uiState.update { it.copy(topUpAmountError = "مبلغ شارژ باید بیشتر از صفر باشد.") }
             return
         }
         val canBonus = RbacPolicy.hasPermission(actorRole, Permission.APPROVE_CREDIT_OR_BONUS)
@@ -565,6 +622,7 @@ class MembersViewModel(
                 settleDebtAmountInput = if (currentDebt > 0L) currentDebt.toString() else "",
                 settleDebtChannel = PaymentChannel.CASH,
                 settleDebtNoteInput = "",
+                settleDebtAmountError = null,
                 errorMessage = null,
             )
         }
@@ -575,13 +633,12 @@ class MembersViewModel(
     }
 
     fun onSettleDebtAmountChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(settleDebtAmountInput = value) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(settleDebtAmountInput = normalized, settleDebtAmountError = null) }
     }
 
     fun onSettleDebtChannelChange(channel: PaymentChannel) {
-        _uiState.update { it.copy(settleDebtChannel = channel) }
+        _uiState.update { it.copy(settleDebtChannel = channel, settleDebtAmountError = null) }
     }
 
     fun onSettleDebtNoteChange(value: String) {
@@ -590,21 +647,22 @@ class MembersViewModel(
 
     fun confirmSettleDebt(onShiftUpdated: () -> Unit = {}) {
         val state = _uiState.value
+        if (state.isSaving) return
         val member = state.selectedMemberDetail?.member ?: return
         val amount = state.settleDebtAmountInput.toLongOrNull()
         if (amount == null || amount <= 0L) {
-            _uiState.update { it.copy(errorMessage = "مبلغ تسویه باید بیشتر از صفر باشد.") }
+            _uiState.update { it.copy(settleDebtAmountError = "مبلغ تسویه باید بیشتر از صفر باشد.") }
             return
         }
         if (amount > member.debtBalanceToman) {
             _uiState.update {
-                it.copy(errorMessage = "مبلغ تسویه نمی‌تواند بیشتر از بدهی فعلی (${member.debtBalanceToman.formatToman()}) باشد.")
+                it.copy(settleDebtAmountError = "مبلغ تسویه نمی‌تواند بیشتر از بدهی فعلی (${member.debtBalanceToman.formatToman()}) باشد.")
             }
             return
         }
         if (state.settleDebtChannel == PaymentChannel.WALLET_DEDUCT && amount > member.walletBalanceToman) {
             _uiState.update {
-                it.copy(errorMessage = "موجودی کیف پول (${member.walletBalanceToman.formatToman()}) برای این تسویه کافی نیست.")
+                it.copy(settleDebtAmountError = "موجودی کیف پول (${member.walletBalanceToman.formatToman()}) برای این تسویه کافی نیست.")
             }
             return
         }

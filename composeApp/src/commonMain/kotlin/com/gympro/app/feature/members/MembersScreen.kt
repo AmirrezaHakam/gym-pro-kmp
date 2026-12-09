@@ -2,11 +2,13 @@ package com.gympro.app.feature.members
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,7 +28,9 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardMembership
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -49,18 +54,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.ui.components.EmptyStateView
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.LoadingStateView
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.components.subscriptionStatusColors
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.formatJalaliDate
 import com.gympro.app.ui.format.formatJalaliDateTime
 import com.gympro.app.ui.format.formatToman
+import com.gympro.app.ui.format.isExpiringSoon
 import com.gympro.app.ui.format.labelFa
+import com.gympro.app.ui.format.subscriptionBadgeLabelFa
+import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
@@ -72,6 +83,7 @@ import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
+import kotlin.time.Clock
 
 @Composable
 fun MembersScreen(
@@ -82,72 +94,89 @@ fun MembersScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val canManageCredit = RbacPolicy.hasPermission(actorRole, Permission.APPROVE_CREDIT_OR_BONUS)
+    val nowMs = Clock.System.now().toEpochMilliseconds()
 
     LaunchedEffect(Unit) {
         viewModel.loadMembers()
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        state.errorMessage?.let {
-            InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
-        }
-        state.successMessage?.let {
-            InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 600.dp
+        val outerPadding = if (isCompact) 12.dp else 16.dp
 
-        if (expanded) {
-            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                MemberListPane(
-                    state = state,
-                    onSearchChange = viewModel::onSearchQueryChange,
-                    onAddMember = viewModel::openCreateMemberDialog,
-                    onSelectMember = viewModel::selectMember,
-                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                )
-                MemberDetailPane(
-                    detail = state.selectedMemberDetail,
-                    walletLedger = state.walletLedger,
-                    debtLedger = state.debtLedger,
-                    isLoading = state.isLoadingDetail,
-                    isSaving = state.isSaving,
-                    showBack = false,
-                    onBack = viewModel::clearSelectedMember,
-                    onEditMember = { viewModel.openEditMemberDialog(it) },
-                    onSellSubscription = viewModel::openSellSubscriptionDialog,
-                    onTopUpWallet = viewModel::openTopUpDialog,
-                    onSettleDebt = viewModel::openSettleDebtDialog,
-                    onFreezeSub = viewModel::openFreezeDialog,
-                    onUnfreezeSub = viewModel::unfreezeSubscription,
-                    modifier = Modifier.weight(0.58f).fillMaxHeight(),
-                )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(outerPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            state.errorMessage?.let {
+                InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
             }
-        } else {
-            val detail = state.selectedMemberDetail
-            if (detail == null) {
-                MemberListPane(
-                    state = state,
-                    onSearchChange = viewModel::onSearchQueryChange,
-                    onAddMember = viewModel::openCreateMemberDialog,
-                    onSelectMember = viewModel::selectMember,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            state.successMessage?.let {
+                InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
+            }
+
+            if (expanded) {
+                Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MemberListPane(
+                        state = state,
+                        nowMs = nowMs,
+                        onSearchChange = viewModel::onSearchQueryChange,
+                        onSearchSubmit = viewModel::submitSearchEnter,
+                        onAddMember = viewModel::openCreateMemberDialog,
+                        onSelectMember = viewModel::selectMember,
+                        modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                    )
+                    MemberDetailPane(
+                        detail = state.selectedMemberDetail,
+                        walletLedger = state.walletLedger,
+                        debtLedger = state.debtLedger,
+                        nowMs = nowMs,
+                        isCompact = false,
+                        isLoading = state.isLoadingDetail,
+                        isSaving = state.isSaving,
+                        showBack = false,
+                        onBack = viewModel::clearSelectedMember,
+                        onEditMember = { viewModel.openEditMemberDialog(it) },
+                        onSellSubscription = viewModel::openSellSubscriptionDialog,
+                        onTopUpWallet = viewModel::openTopUpDialog,
+                        onSettleDebt = viewModel::openSettleDebtDialog,
+                        onFreezeSub = viewModel::openFreezeDialog,
+                        onUnfreezeSub = viewModel::unfreezeSubscription,
+                        modifier = Modifier.weight(0.58f).fillMaxHeight(),
+                    )
+                }
             } else {
-                MemberDetailPane(
-                    detail = detail,
-                    walletLedger = state.walletLedger,
-                    debtLedger = state.debtLedger,
-                    isLoading = state.isLoadingDetail,
-                    isSaving = state.isSaving,
-                    showBack = true,
-                    onBack = viewModel::clearSelectedMember,
-                    onEditMember = { viewModel.openEditMemberDialog(it) },
-                    onSellSubscription = viewModel::openSellSubscriptionDialog,
-                    onTopUpWallet = viewModel::openTopUpDialog,
-                    onSettleDebt = viewModel::openSettleDebtDialog,
-                    onFreezeSub = viewModel::openFreezeDialog,
-                    onUnfreezeSub = viewModel::unfreezeSubscription,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val detail = state.selectedMemberDetail
+                if (detail == null) {
+                    MemberListPane(
+                        state = state,
+                        nowMs = nowMs,
+                        onSearchChange = viewModel::onSearchQueryChange,
+                        onSearchSubmit = viewModel::submitSearchEnter,
+                        onAddMember = viewModel::openCreateMemberDialog,
+                        onSelectMember = viewModel::selectMember,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    MemberDetailPane(
+                        detail = detail,
+                        walletLedger = state.walletLedger,
+                        debtLedger = state.debtLedger,
+                        nowMs = nowMs,
+                        isCompact = isCompact,
+                        isLoading = state.isLoadingDetail,
+                        isSaving = state.isSaving,
+                        showBack = true,
+                        onBack = viewModel::clearSelectedMember,
+                        onEditMember = { viewModel.openEditMemberDialog(it) },
+                        onSellSubscription = viewModel::openSellSubscriptionDialog,
+                        onTopUpWallet = viewModel::openTopUpDialog,
+                        onSettleDebt = viewModel::openSettleDebtDialog,
+                        onFreezeSub = viewModel::openFreezeDialog,
+                        onUnfreezeSub = viewModel::unfreezeSubscription,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }
@@ -201,6 +230,7 @@ fun MembersScreen(
         FreezeSubscriptionDialog(
             sub = sub,
             days = state.freezeDaysInput,
+            daysError = state.freezeDaysError,
             reason = state.freezeReasonInput,
             isSaving = state.isSaving,
             onDaysChange = viewModel::onFreezeDaysChange,
@@ -214,7 +244,9 @@ fun MembersScreen(
 @Composable
 private fun MemberListPane(
     state: MembersUiState,
+    nowMs: Long,
     onSearchChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
     onAddMember: () -> Unit,
     onSelectMember: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -224,14 +256,18 @@ private fun MemberListPane(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("فهرست اعضا (${state.members.size})", style = MaterialTheme.typography.titleMedium)
-                Button(onClick = onAddMember, shape = RoundedCornerShape(8.dp)) {
+                Text("فهرست اعضا (${state.members.size.formatFa()})", style = MaterialTheme.typography.titleMedium)
+                Button(
+                    onClick = onAddMember,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("عضو جدید")
@@ -243,6 +279,15 @@ private fun MemberListPane(
                 onValueChange = onSearchChange,
                 placeholder = { Text("جستجو با نام، موبایل یا کد...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "پاک کردن جستجو")
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -252,7 +297,9 @@ private fun MemberListPane(
             } else if (state.members.isEmpty()) {
                 EmptyStateView(
                     title = "عضوی یافت نشد",
-                    actionLabel = "ثبت اولین عضو",
+                    subtitle = "نام یا شماره موبایل دیگری جستجو کنید یا عضو جدید ثبت نمایید.",
+                    icon = Icons.Default.Groups,
+                    actionLabel = "ثبت عضو جدید",
                     onAction = onAddMember,
                 )
             } else {
@@ -261,6 +308,7 @@ private fun MemberListPane(
                         val isSelected = state.selectedMemberDetail?.member?.id == item.member.id
                         MemberDirectoryItem(
                             summary = item,
+                            nowMs = nowMs,
                             selected = isSelected,
                             onClick = { onSelectMember(item.member.id) },
                         )
@@ -274,6 +322,7 @@ private fun MemberListPane(
 @Composable
 private fun MemberDirectoryItem(
     summary: MemberSummaryDto,
+    nowMs: Long,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -295,7 +344,7 @@ private fun MemberDirectoryItem(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(summary.member.fullName, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "${summary.member.memberCode} • ${summary.member.mobile}",
+                    "${summary.member.memberCode.toPersianDigits()} • ${summary.member.mobile.toPersianDigits()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -305,8 +354,9 @@ private fun MemberDirectoryItem(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 summary.activeSubscription?.let { sub ->
-                    val (badgeBg, badgeFg) = subscriptionStatusColors(sub.status)
-                    StatusBadge(sub.status.labelFa(), badgeBg, badgeFg)
+                    val expiringSoon = sub.isExpiringSoon(nowMs)
+                    val (badgeBg, badgeFg) = subscriptionStatusColors(sub.status, expiringSoon)
+                    StatusBadge(subscriptionBadgeLabelFa(sub, nowMs), badgeBg, badgeFg)
                 }
                 if (summary.member.debtBalanceToman > 0L) {
                     StatusBadge(
@@ -326,6 +376,8 @@ private fun MemberDetailPane(
     detail: MemberDetailDto?,
     walletLedger: List<WalletLedgerEntry>,
     debtLedger: List<DebtLedgerEntry>,
+    nowMs: Long,
+    isCompact: Boolean,
     isLoading: Boolean,
     isSaving: Boolean,
     showBack: Boolean,
@@ -347,42 +399,57 @@ private fun MemberDetailPane(
             isLoading && detail == null -> LoadingStateView()
             detail == null -> EmptyStateView(
                 title = "یک عضو را از فهرست انتخاب کنید",
-                subtitle = "برای مشاهده سوابق اشتراک، فروش پلن یا فریز، روی نام عضو کلیک کنید.",
+                subtitle = "برای مشاهده سوابق اشتراک، کیف پول و بدهی، روی نام عضو کلیک کنید.",
+                icon = Icons.Default.Groups,
             )
             else -> {
                 val member = detail.member
                 val remainingCredit = (member.creditDebtLimitToman - member.debtBalanceToman).coerceAtLeast(0L)
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             if (showBack) {
-                                IconButton(onClick = onBack) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                                 }
                             }
                             Column {
                                 Text(member.fullName, style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    "${member.memberCode} • ${member.mobile}",
+                                    "${member.memberCode.toPersianDigits()} • ${member.mobile.toPersianDigits()}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onEditMember(member) }, shape = RoundedCornerShape(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { onEditMember(member) },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
                                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("ویرایش")
                             }
-                            Button(onClick = onSellSubscription, shape = RoundedCornerShape(8.dp)) {
+                            Button(
+                                onClick = onSellSubscription,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
                                 Icon(Icons.Default.CardMembership, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("فروش اشتراک")
@@ -399,75 +466,77 @@ private fun MemberDetailPane(
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Icon(
+                                    Icons.Default.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Column(
                                     modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Icon(
-                                        Icons.Default.AccountBalanceWallet,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                    Text(
+                                        text = "موجودی کیف پول: ${member.walletBalanceToman.formatToman()}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = "موجودی کیف پول: ${member.walletBalanceToman.formatToman()}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        StatusBadge(
+                                            text = if (member.debtBalanceToman > 0L) {
+                                                "بدهی نسیه: ${member.debtBalanceToman.formatToman()}"
+                                            } else {
+                                                "بدون بدهی نسیه"
+                                            },
+                                            backgroundColor = if (member.debtBalanceToman > 0L) GymColors.RedBg else GymColors.EmeraldBg,
+                                            contentColor = if (member.debtBalanceToman > 0L) GymColors.RedFg else GymColors.EmeraldFg,
                                         )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            StatusBadge(
-                                                text = if (member.debtBalanceToman > 0L) {
-                                                    "بدهی نسیه: ${member.debtBalanceToman.formatToman()}"
-                                                } else {
-                                                    "بدون بدهی نسیه"
-                                                },
-                                                backgroundColor = if (member.debtBalanceToman > 0L) GymColors.RedBg else GymColors.EmeraldBg,
-                                                contentColor = if (member.debtBalanceToman > 0L) GymColors.RedFg else GymColors.EmeraldFg,
-                                            )
-                                            if (!member.isActive) {
-                                                StatusBadge("غیرفعال", GymColors.RedBg, GymColors.RedFg)
-                                            }
+                                        if (!member.isActive) {
+                                            StatusBadge("غیرفعال", GymColors.RedBg, GymColors.RedFg)
                                         }
-                                        Text(
-                                            "سقف اعتبار نسیه: ${member.creditDebtLimitToman.formatToman()} • اعتبار باقیمانده: ${remainingCredit.formatToman()}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                    }
+                                    Text(
+                                        "سقف اعتبار نسیه: ${member.creditDebtLimitToman.formatToman()} • اعتبار باقیمانده: ${remainingCredit.formatToman()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (member.debtBalanceToman > 0L) {
+                                    OutlinedButton(
+                                        onClick = onSettleDebt,
+                                        enabled = !isSaving,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = (if (isCompact) Modifier.fillMaxWidth() else Modifier)
+                                            .defaultMinSize(minHeight = 48.dp),
+                                    ) {
+                                        Text("تسویه بدهی")
                                     }
                                 }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                Button(
+                                    onClick = onTopUpWallet,
+                                    enabled = member.isActive && !isSaving,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = (if (isCompact) Modifier.fillMaxWidth() else Modifier)
+                                        .defaultMinSize(minHeight = 48.dp),
                                 ) {
-                                    if (member.debtBalanceToman > 0L) {
-                                        OutlinedButton(
-                                            onClick = onSettleDebt,
-                                            enabled = !isSaving,
-                                            shape = RoundedCornerShape(8.dp),
-                                        ) {
-                                            Text("تسویه بدهی")
-                                        }
-                                    }
-                                    Button(
-                                        onClick = onTopUpWallet,
-                                        enabled = member.isActive && !isSaving,
-                                        shape = RoundedCornerShape(8.dp),
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("شارژ کیف پول")
-                                    }
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("شارژ کیف پول")
                                 }
                             }
 
@@ -484,6 +553,7 @@ private fun MemberDetailPane(
                                             text = "${entry.entryType.labelFa()} • ${entry.createdAtMs.formatJalaliDateTime()}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
                                         )
                                         Text(
                                             text = "$sign${entry.signedAmountToman.formatToman()}",
@@ -509,6 +579,7 @@ private fun MemberDetailPane(
                                             text = "${entry.entryType.labelFa()}$channelSuffix • ${entry.createdAtMs.formatJalaliDateTime()}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
                                         )
                                         Text(
                                             text = "$sign${entry.signedAmountToman.formatToman()}",
@@ -527,17 +598,21 @@ private fun MemberDetailPane(
                     }
 
                     HorizontalDivider()
-                    Text("اشتراک‌ها (${detail.subscriptions.size})", style = MaterialTheme.typography.titleMedium)
+                    Text("اشتراک‌ها (${detail.subscriptions.size.formatFa()})", style = MaterialTheme.typography.titleMedium)
 
                     if (detail.subscriptions.isEmpty()) {
                         EmptyStateView(
                             title = "هنوز اشتراکی برای این عضو ثبت نشده است",
+                            subtitle = "برای شروع حضور عضو در باشگاه، اولین اشتراک را صادر کنید.",
+                            icon = Icons.Default.CardMembership,
                             actionLabel = "فروش اشتراک",
                             onAction = onSellSubscription,
                         )
                     } else {
                         detail.subscriptions.forEach { sub ->
-                            val (bg, fg) = subscriptionStatusColors(sub.status)
+                            val expiringSoon = sub.isExpiringSoon(nowMs)
+                            val (bg, fg) = subscriptionStatusColors(sub.status, expiringSoon)
+                            val badgeLabel = subscriptionBadgeLabelFa(sub, nowMs)
                             Card(
                                 shape = RoundedCornerShape(10.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
@@ -551,8 +626,8 @@ private fun MemberDetailPane(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(sub.planTitleSnapshot, style = MaterialTheme.typography.titleSmall)
-                                        StatusBadge(sub.status.labelFa(), bg, fg)
+                                        Text(sub.planTitleSnapshot, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                        StatusBadge(badgeLabel, bg, fg)
                                     }
                                     Text(
                                         "شروع: ${sub.startsAtMs.formatJalaliDate()}  •  پایان مؤثر: ${sub.effectiveEndsAtMs.formatJalaliDate()}",
@@ -560,9 +635,9 @@ private fun MemberDetailPane(
                                     )
                                     val quotaText = buildString {
                                         sub.remainingSessions?.let { rem ->
-                                            append("جلسات: $rem از ${sub.totalSessions ?: rem}  •  ")
+                                            append("جلسات: ${rem.formatFa()} از ${(sub.totalSessions ?: rem).formatFa()}  •  ")
                                         }
-                                        append("فریز استفاده‌شده: ${sub.usedFreezeDays} از ${sub.maxFreezeDays} روز")
+                                        append("فریز استفاده‌شده: ${sub.usedFreezeDays.formatFa()} از ${sub.maxFreezeDays.formatFa()} روز")
                                     }
                                     Text(
                                         quotaText,
@@ -575,6 +650,7 @@ private fun MemberDetailPane(
                                                 onClick = { onFreezeSub(sub) },
                                                 enabled = !isSaving,
                                                 shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                             ) {
                                                 Icon(Icons.Default.AcUnit, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
@@ -586,6 +662,7 @@ private fun MemberDetailPane(
                                                 onClick = { onUnfreezeSub(sub) },
                                                 enabled = !isSaving,
                                                 shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                             ) {
                                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
@@ -630,7 +707,7 @@ private fun MemberEditorDialog(
     onSave: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text(if (state.editingMember == null) "ثبت عضو جدید" else "ویرایش اطلاعات عضو") },
         text = {
             Column(
@@ -642,6 +719,9 @@ private fun MemberEditorDialog(
                     onValueChange = { onFormChange(it, null, null, null, null, null) },
                     label = { Text("نام و نام خانوادگی") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.formFullNameError != null,
+                    supportingText = state.formFullNameError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -649,6 +729,9 @@ private fun MemberEditorDialog(
                     onValueChange = { onFormChange(null, it, null, null, null, null) },
                     label = { Text("شماره موبایل") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.formMobileError != null,
+                    supportingText = state.formMobileError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -657,6 +740,9 @@ private fun MemberEditorDialog(
                     onValueChange = { onFormChange(null, null, it, null, null, null) },
                     label = { Text("کد ملی (اختیاری)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.formNationalCodeError != null,
+                    supportingText = state.formNationalCodeError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -664,6 +750,7 @@ private fun MemberEditorDialog(
                     value = state.formNotes,
                     onValueChange = { onFormChange(null, null, null, it, null, null) },
                     label = { Text("یادداشت") },
+                    enabled = !state.isSaving,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (canManageCreditAndStatus) {
@@ -672,6 +759,7 @@ private fun MemberEditorDialog(
                         onValueChange = { onFormChange(null, null, null, null, it, null) },
                         label = { Text("سقف اعتبار نسیه (تومان)") },
                         singleLine = true,
+                        enabled = !state.isSaving,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -684,6 +772,7 @@ private fun MemberEditorDialog(
                             Text("حساب عضو فعال باشد")
                             Switch(
                                 checked = state.formIsActive,
+                                enabled = !state.isSaving,
                                 onCheckedChange = { onFormChange(null, null, null, null, null, it) },
                             )
                         }
@@ -692,12 +781,22 @@ private fun MemberEditorDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onSave, enabled = !state.isSaving) {
-                Text("ذخیره")
+            Button(
+                onClick = onSave,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(isLoading = state.isSaving, label = "ذخیره")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -717,7 +816,7 @@ private fun SellSubscriptionDialog(
     val payable = ((selectedPlan?.priceToman ?: 0L) - discount).coerceAtLeast(0L)
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text("فروش اشتراک به ${state.selectedMemberDetail?.member?.fullName.orEmpty()}") },
         text = {
             Column(
@@ -732,6 +831,7 @@ private fun SellSubscriptionDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clickable { onSelectPlan(plan.id) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -743,7 +843,7 @@ private fun SellSubscriptionDialog(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(plan.title, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${plan.durationDays} روز • ${plan.priceToman.formatToman()}",
+                                    "${plan.durationDays.formatFa()} روز • ${plan.priceToman.formatToman()}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -756,6 +856,9 @@ private fun SellSubscriptionDialog(
                     onValueChange = onDiscountChange,
                     label = { Text("تخفیف (تومان)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.discountError != null,
+                    supportingText = state.discountError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -770,6 +873,7 @@ private fun SellSubscriptionDialog(
                             selected = state.selectedPaymentChannel == ch,
                             onClick = { onSelectChannel(ch) },
                             label = { Text(ch.labelFa()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         )
                     }
                 }
@@ -785,12 +889,19 @@ private fun SellSubscriptionDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isSaving && selectedPlan != null,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text("ثبت فروش و صدور فاکتور")
+                LoadingButtonContent(isLoading = state.isSaving, label = "ثبت فروش و صدور فاکتور")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -799,6 +910,7 @@ private fun SellSubscriptionDialog(
 private fun FreezeSubscriptionDialog(
     sub: Subscription,
     days: String,
+    daysError: String?,
     reason: String,
     isSaving: Boolean,
     onDaysChange: (String) -> Unit,
@@ -808,16 +920,19 @@ private fun FreezeSubscriptionDialog(
 ) {
     val remainingQuota = (sub.maxFreezeDays - sub.usedFreezeDays).coerceAtLeast(0)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text("فریز اشتراک ${sub.planTitleSnapshot}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("سهمیه فریز باقی‌مانده: $remainingQuota روز", style = MaterialTheme.typography.bodySmall)
+                Text("سهمیه فریز باقی‌مانده: ${remainingQuota.formatFa()} روز", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
                     value = days,
                     onValueChange = onDaysChange,
                     label = { Text("تعداد روز فریز") },
                     singleLine = true,
+                    enabled = !isSaving,
+                    isError = daysError != null,
+                    supportingText = daysError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -826,17 +941,28 @@ private fun FreezeSubscriptionDialog(
                     onValueChange = onReasonChange,
                     label = { Text("علت فریز (اختیاری)") },
                     singleLine = true,
+                    enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = !isSaving) {
-                Text("تایید فریز")
+            Button(
+                onClick = onConfirm,
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(isLoading = isSaving, label = "تایید فریز")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -856,7 +982,7 @@ private fun WalletTopUpDialog(
     val memberName = state.selectedMemberDetail?.member?.fullName.orEmpty()
     val allowedChannels = listOf(PaymentChannel.CASH, PaymentChannel.POS_CARD, PaymentChannel.BANK_TRANSFER)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text("شارژ کیف پول $memberName") },
         text = {
             Column(
@@ -868,6 +994,9 @@ private fun WalletTopUpDialog(
                     onValueChange = onAmountChange,
                     label = { Text("مبلغ شارژ (تومان)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.topUpAmountError != null,
+                    supportingText = state.topUpAmountError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -877,6 +1006,7 @@ private fun WalletTopUpDialog(
                         onValueChange = onBonusChange,
                         label = { Text("اعتبار هدیه / بونوس (تومان)") },
                         singleLine = true,
+                        enabled = !state.isSaving,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -891,6 +1021,7 @@ private fun WalletTopUpDialog(
                             selected = state.topUpChannel == ch,
                             onClick = { onChannelChange(ch) },
                             label = { Text(ch.labelFa()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         )
                     }
                 }
@@ -899,6 +1030,7 @@ private fun WalletTopUpDialog(
                     onValueChange = onNoteChange,
                     label = { Text("توضیحات (اختیاری)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -907,12 +1039,19 @@ private fun WalletTopUpDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isSaving && (state.topUpAmountInput.toLongOrNull() ?: 0L) > 0L,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text("تایید شارژ و ثبت فاکتور")
+                LoadingButtonContent(isLoading = state.isSaving, label = "تایید شارژ و ثبت فاکتور")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -940,9 +1079,14 @@ private fun SettleDebtDialog(
     val exceedsDebt = enteredAmount > member.debtBalanceToman
     val exceedsWallet = state.settleDebtChannel == PaymentChannel.WALLET_DEDUCT &&
         enteredAmount > member.walletBalanceToman
+    val inlineError = state.settleDebtAmountError ?: when {
+        exceedsDebt -> "مبلغ بیشتر از بدهی فعلی است."
+        exceedsWallet -> "مبلغ بیشتر از موجودی کیف پول است."
+        else -> null
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text("تسویه بدهی ${member.fullName}") },
         text = {
             Column(
@@ -959,12 +1103,9 @@ private fun SettleDebtDialog(
                     onValueChange = onAmountChange,
                     label = { Text("مبلغ تسویه (تومان)") },
                     singleLine = true,
-                    isError = exceedsDebt || exceedsWallet,
-                    supportingText = when {
-                        exceedsDebt -> ({ Text("مبلغ بیشتر از بدهی فعلی است.") })
-                        exceedsWallet -> ({ Text("مبلغ بیشتر از موجودی کیف پول است.") })
-                        else -> null
-                    },
+                    enabled = !state.isSaving,
+                    isError = inlineError != null,
+                    supportingText = inlineError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -978,6 +1119,7 @@ private fun SettleDebtDialog(
                             selected = state.settleDebtChannel == ch,
                             onClick = { onChannelChange(ch) },
                             label = { Text(ch.labelFa()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         )
                     }
                 }
@@ -986,6 +1128,7 @@ private fun SettleDebtDialog(
                     onValueChange = onNoteChange,
                     label = { Text("توضیحات (اختیاری)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -994,12 +1137,19 @@ private fun SettleDebtDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isSaving && enteredAmount > 0L && !exceedsDebt && !exceedsWallet,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text("ثبت تسویه بدهی")
+                LoadingButtonContent(isLoading = state.isSaving, label = "ثبت تسویه بدهی")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }

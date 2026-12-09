@@ -9,8 +9,12 @@ import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.data.storage.TokenSession
 import com.gympro.data.storage.TokenStore
 import com.gympro.data.storage.normalizeBaseUrl
+import com.gympro.data.storage.normalizeThemeMode
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.js.Js
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -74,6 +78,11 @@ class WebTokenStore(
 }
 
 class WebAppConfigStore : AppConfigStore {
+    private val _themeModeFlow = MutableStateFlow(
+        normalizeThemeMode(runCatching { storageGetItem(KEY_THEME_MODE) }.getOrNull())
+    )
+    override val themeModeFlow: StateFlow<String> = _themeModeFlow.asStateFlow()
+
     override fun getServerBaseUrl(): String {
         val stored = runCatching { storageGetItem(KEY_SERVER_URL) }.getOrNull()
         if (!stored.isNullOrBlank()) return normalizeBaseUrl(stored)
@@ -82,6 +91,14 @@ class WebAppConfigStore : AppConfigStore {
 
     override fun setServerBaseUrl(url: String) {
         runCatching { storageSetItem(KEY_SERVER_URL, normalizeBaseUrl(url)) }
+    }
+
+    override fun getThemeMode(): String = _themeModeFlow.value
+
+    override fun setThemeMode(mode: String) {
+        val normalized = normalizeThemeMode(mode)
+        _themeModeFlow.value = normalized
+        runCatching { storageSetItem(KEY_THEME_MODE, normalized) }
     }
 
     override fun getOrCreateDeviceId(): String {
@@ -110,6 +127,7 @@ class WebAppConfigStore : AppConfigStore {
 
     private companion object {
         const val KEY_SERVER_URL = "gympro.web.server_base_url"
+        const val KEY_THEME_MODE = "gympro.web.theme_mode"
         const val KEY_DEVICE_ID = "gympro.web.device_id"
     }
 }

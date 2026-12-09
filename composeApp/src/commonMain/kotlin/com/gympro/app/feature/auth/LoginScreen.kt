@@ -1,6 +1,7 @@
 package com.gympro.app.feature.auth
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.theme.GymColors
 
 @Composable
@@ -107,16 +111,28 @@ fun LoginScreen(viewModel: AuthViewModel) {
                 if (state.isDemoMode) {
                     Surface(
                         color = GymColors.AmberBg,
+                        border = BorderStroke(1.dp, GymColors.AmberFg.copy(alpha = 0.35f)),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = "نسخه دمو — صرفاً جهت آزمایش",
-                            color = GymColors.AmberFg,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = GymColors.AmberFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "نسخه دمو — صرفاً جهت آزمایش",
+                                color = GymColors.AmberFg,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
 
@@ -130,14 +146,16 @@ fun LoginScreen(viewModel: AuthViewModel) {
                 if (state.rateLimitSecondsRemaining > 0) {
                     Surface(
                         color = GymColors.RedBg,
+                        border = BorderStroke(1.dp, GymColors.RedFg.copy(alpha = 0.35f)),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "تلاش مجدد تا ${state.rateLimitSecondsRemaining} ثانیه دیگر",
+                            text = "تلاش مجدد تا ${state.rateLimitSecondsRemaining.formatFa()} ثانیه دیگر",
                             color = GymColors.RedFg,
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
@@ -148,6 +166,8 @@ fun LoginScreen(viewModel: AuthViewModel) {
                     label = { Text("نام کاربری یا شماره موبایل") },
                     singleLine = true,
                     enabled = !state.isLoading,
+                    isError = state.identifierError != null,
+                    supportingText = state.identifierError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -158,6 +178,8 @@ fun LoginScreen(viewModel: AuthViewModel) {
                     label = { Text("رمز عبور") },
                     singleLine = true,
                     enabled = !state.isLoading,
+                    isError = state.passwordError != null,
+                    supportingText = state.passwordError?.let { err -> { Text(err) } },
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
@@ -165,10 +187,13 @@ fun LoginScreen(viewModel: AuthViewModel) {
                     ),
                     keyboardActions = KeyboardActions(onDone = { viewModel.login() }),
                     trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.size(48.dp),
+                        ) {
                             Icon(
                                 imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = null,
+                                contentDescription = if (passwordVisible) "پنهان کردن رمز عبور" else "نمایش رمز عبور",
                             )
                         }
                     },
@@ -177,7 +202,7 @@ fun LoginScreen(viewModel: AuthViewModel) {
 
                 TextButton(
                     onClick = viewModel::toggleServerConfig,
-                    modifier = Modifier.align(Alignment.Start),
+                    modifier = Modifier.align(Alignment.Start).defaultMinSize(minHeight = 48.dp),
                 ) {
                     Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
@@ -192,6 +217,8 @@ fun LoginScreen(viewModel: AuthViewModel) {
                             label = { Text("Server Base URL") },
                             singleLine = true,
                             enabled = !state.isLoading,
+                            isError = state.serverUrlError != null,
+                            supportingText = state.serverUrlError?.let { err -> { Text(err) } },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -205,13 +232,19 @@ fun LoginScreen(viewModel: AuthViewModel) {
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     if (state.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Text("در حال ورود...")
+                        }
                     } else if (state.rateLimitSecondsRemaining > 0) {
-                        Text("مسدود موقت (${state.rateLimitSecondsRemaining} ثانیه)")
+                        Text("مسدود موقت (${state.rateLimitSecondsRemaining.formatFa()} ثانیه)")
                     } else {
                         Text("ورود به سامانه")
                     }

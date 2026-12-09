@@ -1,11 +1,13 @@
 package com.gympro.app.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,15 +17,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CardMembership
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Password
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -37,9 +49,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,20 +63,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.ui.components.EmptyStateView
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.LoadingStateView
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.components.lockerStatusColors
+import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.formatJalaliDateTime
 import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.formatWithSeparators
 import com.gympro.app.ui.format.labelFa
+import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.data.storage.THEME_MODE_DARK
+import com.gympro.data.storage.THEME_MODE_LIGHT
+import com.gympro.data.storage.THEME_MODE_SYSTEM
 import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.LockerStatus
@@ -72,12 +92,14 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     actorRole: StaffRole,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val canManagePlans = RbacPolicy.hasPermission(actorRole, Permission.MANAGE_PLANS)
     val canManageLockers = RbacPolicy.hasPermission(actorRole, Permission.MANAGE_LOCKERS)
     val canManageStaff = RbacPolicy.hasPermission(actorRole, Permission.MANAGE_STAFF)
@@ -100,98 +122,133 @@ fun SettingsScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        state.errorMessage?.let {
-            InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
-        }
-        state.successMessage?.let {
-            InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 600.dp
+        val outerPadding = if (isCompact) 12.dp else 16.dp
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Column(
+            modifier = Modifier.fillMaxSize().padding(outerPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("تنظیمات، پرسنل و لاگ حسابرسی", style = MaterialTheme.typography.titleLarge)
-                state.systemInfo?.let { info ->
-                    val demoSuffix = if (info.demoMode) " • نسخه دمو" else ""
+            state.errorMessage?.let {
+                InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
+            }
+            state.successMessage?.let {
+                InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        "نسخه سامانه: v${info.version} (${info.buildTimestamp})$demoSuffix",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "تنظیمات، پرسنل و لاگ حسابرسی",
+                        style = if (isCompact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    )
+                    state.systemInfo?.let { info ->
+                        val demoSuffix = if (info.demoMode) " • نسخه دمو" else ""
+                        Text(
+                            "نسخه سامانه: v${info.version} (${info.buildTimestamp})$demoSuffix".toPersianDigits(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::openChangePasswordDialog,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Icon(Icons.Default.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("تغییر رمز عبور")
+                    }
+                    IconButton(
+                        onClick = {
+                            viewModel.loadAll()
+                            if (canViewSystemHealth) viewModel.loadSystemHealth()
+                            if (canViewAuditLogs) viewModel.loadAuditLogs()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
+                    }
+                }
+            }
+
+            ThemeSelectorCard(
+                currentThemeMode = themeMode,
+                onThemeModeSelect = viewModel::setThemeMode,
+            )
+
+            if (canViewSystemHealth) {
+                state.systemHealth?.let { health ->
+                    SystemHealthStatusCard(health = health)
+                }
+            }
+
+            if (isCompact) {
+                PrimaryScrollableTabRow(selectedTabIndex = effectiveTab, edgePadding = 0.dp) {
+                    Tab(selected = effectiveTab == 0, onClick = { selectedTab = 0 }, text = { Text("پلن‌ها") })
+                    Tab(selected = effectiveTab == 1, onClick = { selectedTab = 1 }, text = { Text("کمدها") })
+                    Tab(selected = effectiveTab == 2, onClick = { selectedTab = 2 }, text = { Text("پرسنل") })
+                    if (canViewAuditLogs) {
+                        Tab(selected = effectiveTab == 3, onClick = { selectedTab = 3 }, text = { Text("حسابرسی و بکاپ") })
+                    }
+                }
+            } else {
+                PrimaryTabRow(selectedTabIndex = effectiveTab) {
+                    Tab(selected = effectiveTab == 0, onClick = { selectedTab = 0 }, text = { Text("پلن‌ها") })
+                    Tab(selected = effectiveTab == 1, onClick = { selectedTab = 1 }, text = { Text("کمدها") })
+                    Tab(selected = effectiveTab == 2, onClick = { selectedTab = 2 }, text = { Text("پرسنل") })
+                    if (canViewAuditLogs) {
+                        Tab(selected = effectiveTab == 3, onClick = { selectedTab = 3 }, text = { Text("حسابرسی و بکاپ") })
+                    }
+                }
+            }
+
+            if (state.isLoading && state.plans.isEmpty() && state.lockers.isEmpty()) {
+                LoadingStateView()
+            } else {
+                when (effectiveTab) {
+                    0 -> PlansTab(
+                        state = state,
+                        isCompact = isCompact,
+                        canManagePlans = canManagePlans,
+                        onCreatePlan = viewModel::openCreatePlanDialog,
+                        onEditPlan = viewModel::openEditPlanDialog,
+                    )
+                    1 -> LockersTab(
+                        state = state,
+                        isCompact = isCompact,
+                        canManageLockers = canManageLockers,
+                        onCreateLocker = viewModel::openCreateLockerDialog,
+                        onToggleMaintenance = viewModel::toggleLockerOutOfService,
+                    )
+                    2 -> StaffTab(
+                        state = state,
+                        isCompact = isCompact,
+                        canManageStaff = canManageStaff,
+                        onCreateStaff = viewModel::openCreateStaffDialog,
+                        onUnlockStaff = viewModel::unlockStaff,
+                    )
+                    3 -> AuditAndBackupTab(
+                        state = state,
+                        canVerifyChain = canVerifyChain,
+                        canTriggerBackup = canTriggerBackup,
+                        onSeverityFilterChange = viewModel::onAuditSeverityFilterChange,
+                        onActionFilterChange = viewModel::onAuditActionFilterChange,
+                        onRefreshAudit = viewModel::loadAuditLogs,
+                        onVerifyChain = viewModel::verifyAuditChain,
+                        onTriggerBackup = viewModel::triggerBackup,
                     )
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(
-                    onClick = viewModel::openChangePasswordDialog,
-                    shape = RoundedCornerShape(8.dp),
-                ) {
-                    Icon(Icons.Default.Password, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("تغییر رمز عبور")
-                }
-                IconButton(
-                    onClick = {
-                        viewModel.loadAll()
-                        if (canViewSystemHealth) viewModel.loadSystemHealth()
-                        if (canViewAuditLogs) viewModel.loadAuditLogs()
-                    },
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی")
-                }
-            }
-        }
-
-        if (canViewSystemHealth) {
-            state.systemHealth?.let { health ->
-                SystemHealthStatusCard(health = health)
-            }
-        }
-
-        TabRow(selectedTabIndex = effectiveTab) {
-            Tab(selected = effectiveTab == 0, onClick = { selectedTab = 0 }, text = { Text("پلن‌ها") })
-            Tab(selected = effectiveTab == 1, onClick = { selectedTab = 1 }, text = { Text("کمدها") })
-            Tab(selected = effectiveTab == 2, onClick = { selectedTab = 2 }, text = { Text("پرسنل") })
-            if (canViewAuditLogs) {
-                Tab(selected = effectiveTab == 3, onClick = { selectedTab = 3 }, text = { Text("حسابرسی و بکاپ") })
-            }
-        }
-
-        if (state.isLoading && state.plans.isEmpty() && state.lockers.isEmpty()) {
-            LoadingStateView()
-        } else {
-            when (effectiveTab) {
-                0 -> PlansTab(
-                    state = state,
-                    canManagePlans = canManagePlans,
-                    onCreatePlan = viewModel::openCreatePlanDialog,
-                    onEditPlan = viewModel::openEditPlanDialog,
-                )
-                1 -> LockersTab(
-                    state = state,
-                    canManageLockers = canManageLockers,
-                    onCreateLocker = viewModel::openCreateLockerDialog,
-                    onToggleMaintenance = viewModel::toggleLockerOutOfService,
-                )
-                2 -> StaffTab(
-                    state = state,
-                    canManageStaff = canManageStaff,
-                    onCreateStaff = viewModel::openCreateStaffDialog,
-                    onUnlockStaff = viewModel::unlockStaff,
-                )
-                3 -> AuditAndBackupTab(
-                    state = state,
-                    canVerifyChain = canVerifyChain,
-                    canTriggerBackup = canTriggerBackup,
-                    onSeverityFilterChange = viewModel::onAuditSeverityFilterChange,
-                    onActionFilterChange = viewModel::onAuditActionFilterChange,
-                    onRefreshAudit = viewModel::loadAuditLogs,
-                    onVerifyChain = viewModel::verifyAuditChain,
-                    onTriggerBackup = viewModel::triggerBackup,
-                )
             }
         }
     }
@@ -208,6 +265,7 @@ fun SettingsScreen(
     if (state.showLockerDialog) {
         CreateLockerDialog(
             number = state.lockerNumberInput,
+            numberError = state.lockerNumberError,
             zone = state.lockerZoneInput,
             isSaving = state.isSaving,
             onNumberChange = viewModel::onLockerNumberChange,
@@ -236,16 +294,77 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeSelectorCard(
+    currentThemeMode: String,
+    onThemeModeSelect: (String) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text("پوسته ظاهری (تم)", style = MaterialTheme.typography.titleSmall)
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = currentThemeMode == THEME_MODE_SYSTEM,
+                    onClick = { onThemeModeSelect(THEME_MODE_SYSTEM) },
+                    leadingIcon = { Icon(Icons.Default.BrightnessAuto, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("سیستم") },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                )
+                FilterChip(
+                    selected = currentThemeMode == THEME_MODE_LIGHT,
+                    onClick = { onThemeModeSelect(THEME_MODE_LIGHT) },
+                    leadingIcon = { Icon(Icons.Default.LightMode, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("روشن") },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                )
+                FilterChip(
+                    selected = currentThemeMode == THEME_MODE_DARK,
+                    onClick = { onThemeModeSelect(THEME_MODE_DARK) },
+                    leadingIcon = { Icon(Icons.Default.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("تیره") },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun PlansTab(
     state: SettingsUiState,
+    isCompact: Boolean,
     canManagePlans: Boolean,
     onCreatePlan: () -> Unit,
     onEditPlan: (com.gympro.domain.model.MembershipPlan) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (canManagePlans) {
-            Button(onClick = onCreatePlan, shape = RoundedCornerShape(8.dp)) {
+            Button(
+                onClick = onCreatePlan,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("افزودن پلن جدید")
@@ -259,45 +378,71 @@ private fun PlansTab(
         }
 
         if (state.plans.isEmpty()) {
-            EmptyStateView(title = "پلنی تعریف نشده است")
+            EmptyStateView(
+                title = "پلنی تعریف نشده است",
+                subtitle = "برای فروش اشتراک ابتدا یک پلن عضویت ایجاد کنید.",
+                icon = Icons.Default.CardMembership,
+                actionLabel = if (canManagePlans) "افزودن پلن جدید" else null,
+                onAction = if (canManagePlans) onCreatePlan else null,
+            )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.plans, key = { it.id }) { plan ->
+                    val meta = buildString {
+                        append(plan.planType.labelFa())
+                        append(" • ${plan.durationDays.formatFa()} روز")
+                        plan.includedSessions?.let { append(" • ${it.formatFa()} جلسه") }
+                        append(" • سقف فریز: ${plan.maxFreezeDays.formatFa()} روز")
+                    }
                     Card(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(plan.title, style = MaterialTheme.typography.titleSmall)
-                                    StatusBadge(
-                                        text = if (plan.isActive) "فعال" else "غیرفعال",
-                                        backgroundColor = if (plan.isActive) GymColors.EmeraldBg else GymColors.SlateBg,
-                                        contentColor = if (plan.isActive) GymColors.EmeraldFg else GymColors.SlateFg,
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(plan.title, style = MaterialTheme.typography.titleSmall)
+                                        StatusBadge(
+                                            text = if (plan.isActive) "فعال" else "غیرفعال",
+                                            backgroundColor = if (plan.isActive) GymColors.EmeraldBg else GymColors.SlateBg,
+                                            contentColor = if (plan.isActive) GymColors.EmeraldFg else GymColors.SlateFg,
+                                        )
+                                    }
+                                    Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(plan.priceToman.formatToman(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                                 }
-                                val meta = buildString {
-                                    append(plan.planType.labelFa())
-                                    append(" • ${plan.durationDays} روز")
-                                    plan.includedSessions?.let { append(" • $it جلسه") }
-                                    append(" • سقف فریز: ${plan.maxFreezeDays} روز")
+                                if (canManagePlans && !isCompact) {
+                                    OutlinedButton(
+                                        onClick = { onEditPlan(plan) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("ویرایش")
+                                    }
                                 }
-                                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(plan.priceToman.formatToman(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                             }
-                            if (canManagePlans) {
-                                OutlinedButton(onClick = { onEditPlan(plan) }, shape = RoundedCornerShape(8.dp)) {
+                            if (canManagePlans && isCompact) {
+                                OutlinedButton(
+                                    onClick = { onEditPlan(plan) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                ) {
                                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("ویرایش")
+                                    Text("ویرایش پلن")
                                 }
                             }
                         }
@@ -311,13 +456,18 @@ private fun PlansTab(
 @Composable
 private fun LockersTab(
     state: SettingsUiState,
+    isCompact: Boolean,
     canManageLockers: Boolean,
     onCreateLocker: () -> Unit,
     onToggleMaintenance: (com.gympro.domain.model.Locker) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (canManageLockers) {
-            Button(onClick = onCreateLocker, shape = RoundedCornerShape(8.dp)) {
+            Button(
+                onClick = onCreateLocker,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("افزودن کمد جدید")
@@ -325,7 +475,13 @@ private fun LockersTab(
         }
 
         if (state.lockers.isEmpty()) {
-            EmptyStateView(title = "کمدی ثبت نشده است")
+            EmptyStateView(
+                title = "کمدی ثبت نشده است",
+                subtitle = "برای تخصیص کمد هنگام ورود اعضا، کمدهای باشگاه را تعریف کنید.",
+                icon = Icons.Default.Lock,
+                actionLabel = if (canManageLockers) "افزودن کمد جدید" else null,
+                onAction = if (canManageLockers) onCreateLocker else null,
+            )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.lockers, key = { it.id }) { locker ->
@@ -334,28 +490,47 @@ private fun LockersTab(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("کمد ${locker.lockerNumber}", style = MaterialTheme.typography.titleSmall)
-                                Text(locker.zone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                StatusBadge(locker.status.labelFa(), bg, fg)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("کمد ${locker.lockerNumber.toPersianDigits()}", style = MaterialTheme.typography.titleSmall)
+                                    Text(locker.zone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    StatusBadge(locker.status.labelFa(), bg, fg)
+                                }
+                                if (canManageLockers && locker.status != LockerStatus.OCCUPIED && !isCompact) {
+                                    OutlinedButton(
+                                        onClick = { onToggleMaintenance(locker) },
+                                        enabled = !state.isSaving,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    ) {
+                                        Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (locker.status == LockerStatus.OUT_OF_SERVICE) "بازگشت به سرویس" else "تعمیرات")
+                                    }
+                                }
                             }
-                            if (canManageLockers && locker.status != LockerStatus.OCCUPIED) {
+                            if (canManageLockers && locker.status != LockerStatus.OCCUPIED && isCompact) {
                                 OutlinedButton(
                                     onClick = { onToggleMaintenance(locker) },
                                     enabled = !state.isSaving,
                                     shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (locker.status == LockerStatus.OUT_OF_SERVICE) "بازگشت به سرویس" else "تعمیرات")
+                                    Text(if (locker.status == LockerStatus.OUT_OF_SERVICE) "بازگشت به سرویس" else "ارسال به تعمیرات")
                                 }
                             }
                         }
@@ -366,16 +541,22 @@ private fun LockersTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StaffTab(
     state: SettingsUiState,
+    isCompact: Boolean,
     canManageStaff: Boolean,
     onCreateStaff: () -> Unit,
     onUnlockStaff: (com.gympro.domain.dto.StaffSummaryDto) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (canManageStaff) {
-            Button(onClick = onCreateStaff, shape = RoundedCornerShape(8.dp)) {
+            Button(
+                onClick = onCreateStaff,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("افزودن پرسنل جدید")
@@ -389,7 +570,13 @@ private fun StaffTab(
         }
 
         if (state.staffList.isEmpty()) {
-            EmptyStateView(title = "پرسنلی یافت نشد")
+            EmptyStateView(
+                title = "پرسنلی یافت نشد",
+                subtitle = "کاربران پذیرش و مدیر باشگاه را از این بخش مدیریت کنید.",
+                icon = Icons.Default.People,
+                actionLabel = if (canManageStaff) "افزودن پرسنل جدید" else null,
+                onAction = if (canManageStaff) onCreateStaff else null,
+            )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.staffList, key = { it.id }) { staff ->
@@ -397,37 +584,59 @@ private fun StaffTab(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(staff.fullName, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    if (staff.mobile.isNotBlank()) "${staff.username} • ${staff.mobile}" else staff.username,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                StatusBadge(staff.role.labelFa(), GymColors.PrimaryContainer, GymColors.OnPrimaryContainer)
-                                if (staff.allowPinSwitch) {
-                                    StatusBadge("PIN فعال", GymColors.SlateBg, GymColors.SlateFg)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(staff.fullName, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        if (staff.mobile.isNotBlank()) {
+                                            "${staff.username} • ${staff.mobile.toPersianDigits()}"
+                                        } else {
+                                            staff.username
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                if (canManageStaff) {
-                                    OutlinedButton(
-                                        onClick = { onUnlockStaff(staff) },
-                                        enabled = !state.isSaving,
-                                        shape = RoundedCornerShape(8.dp),
-                                    ) {
-                                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("رفع قفل")
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    StatusBadge(staff.role.labelFa(), GymColors.PrimaryContainer, GymColors.OnPrimaryContainer)
+                                    if (staff.allowPinSwitch) {
+                                        StatusBadge("PIN فعال", GymColors.SlateBg, GymColors.SlateFg)
                                     }
+                                    if (canManageStaff && !isCompact) {
+                                        OutlinedButton(
+                                            onClick = { onUnlockStaff(staff) },
+                                            enabled = !state.isSaving,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                        ) {
+                                            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("رفع قفل")
+                                        }
+                                    }
+                                }
+                            }
+                            if (canManageStaff && isCompact) {
+                                OutlinedButton(
+                                    onClick = { onUnlockStaff(staff) },
+                                    enabled = !state.isSaving,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                ) {
+                                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("رفع قفل حساب")
                                 }
                             }
                         }
@@ -455,7 +664,7 @@ private fun PlanEditorDialog(
     onSave: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text(if (state.editingPlan == null) "افزودن پلن جدید" else "ویرایش پلن") },
         text = {
             Column(
@@ -467,16 +676,23 @@ private fun PlanEditorDialog(
                     onValueChange = { onFormChange(it, null, null, null, null, null, null) },
                     label = { Text("عنوان پلن") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.planTitleError != null,
+                    supportingText = state.planTitleError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (state.editingPlan == null) {
                     Text("نوع پلن:", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         PlanType.entries.forEach { t ->
                             FilterChip(
                                 selected = state.planType == t,
                                 onClick = { onFormChange(null, t, null, null, null, null, null) },
                                 label = { Text(t.labelFa()) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             )
                         }
                     }
@@ -486,6 +702,9 @@ private fun PlanEditorDialog(
                     onValueChange = { onFormChange(null, null, it, null, null, null, null) },
                     label = { Text("مدت اعتبار (روز)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.planDurationError != null,
+                    supportingText = state.planDurationError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -495,6 +714,9 @@ private fun PlanEditorDialog(
                         onValueChange = { onFormChange(null, null, null, it, null, null, null) },
                         label = { Text("تعداد جلسات") },
                         singleLine = true,
+                        enabled = !state.isSaving,
+                        isError = state.planSessionsError != null,
+                        supportingText = state.planSessionsError?.let { err -> { Text(err) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -504,6 +726,7 @@ private fun PlanEditorDialog(
                     onValueChange = { onFormChange(null, null, null, null, it, null, null) },
                     label = { Text("حداکثر روز فریز") },
                     singleLine = true,
+                    enabled = !state.isSaving,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -512,6 +735,9 @@ private fun PlanEditorDialog(
                     onValueChange = { onFormChange(null, null, null, null, null, it, null) },
                     label = { Text("قیمت (تومان)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.planPriceError != null,
+                    supportingText = state.planPriceError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -524,6 +750,7 @@ private fun PlanEditorDialog(
                         Text("پلن فعال باشد")
                         Switch(
                             checked = state.planIsActive,
+                            enabled = !state.isSaving,
                             onCheckedChange = { onFormChange(null, null, null, null, null, null, it) },
                         )
                     }
@@ -531,10 +758,22 @@ private fun PlanEditorDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onSave, enabled = !state.isSaving) { Text("ذخیره") }
+            Button(
+                onClick = onSave,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(isLoading = state.isSaving, label = "ذخیره")
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -542,6 +781,7 @@ private fun PlanEditorDialog(
 @Composable
 private fun CreateLockerDialog(
     number: String,
+    numberError: String?,
     zone: String,
     isSaving: Boolean,
     onNumberChange: (String) -> Unit,
@@ -550,7 +790,7 @@ private fun CreateLockerDialog(
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text("افزودن کمد جدید") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -559,6 +799,9 @@ private fun CreateLockerDialog(
                     onValueChange = onNumberChange,
                     label = { Text("شماره کمد (مثلاً M-07)") },
                     singleLine = true,
+                    enabled = !isSaving,
+                    isError = numberError != null,
+                    supportingText = numberError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -566,15 +809,28 @@ private fun CreateLockerDialog(
                     onValueChange = onZoneChange,
                     label = { Text("بخش / زون") },
                     singleLine = true,
+                    enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = !isSaving) { Text("ایجاد") }
+            Button(
+                onClick = onConfirm,
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(isLoading = isSaving, label = "ایجاد")
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -596,7 +852,7 @@ private fun CreateStaffDialog(
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text("افزودن کاربر پرسنل") },
         text = {
             Column(
@@ -608,6 +864,9 @@ private fun CreateStaffDialog(
                     onValueChange = { onFormChange(it, null, null, null, null, null, null) },
                     label = { Text("نام و نام خانوادگی") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.staffFullNameError != null,
+                    supportingText = state.staffFullNameError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -615,6 +874,9 @@ private fun CreateStaffDialog(
                     onValueChange = { onFormChange(null, it, null, null, null, null, null) },
                     label = { Text("نام کاربری (انگلیسی)") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.staffUsernameError != null,
+                    supportingText = state.staffUsernameError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -622,16 +884,23 @@ private fun CreateStaffDialog(
                     onValueChange = { onFormChange(null, null, it, null, null, null, null) },
                     label = { Text("شماره موبایل") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.staffMobileError != null,
+                    supportingText = state.staffMobileError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text("نقش کاربری:", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     StaffRole.entries.forEach { role ->
                         FilterChip(
                             selected = state.staffRole == role,
                             onClick = { onFormChange(null, null, null, role, null, null, null) },
                             label = { Text(role.labelFa()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         )
                     }
                 }
@@ -640,6 +909,9 @@ private fun CreateStaffDialog(
                     onValueChange = { onFormChange(null, null, null, null, it, null, null) },
                     label = { Text("رمز عبور") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.staffPasswordError != null,
+                    supportingText = state.staffPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -649,6 +921,9 @@ private fun CreateStaffDialog(
                         onValueChange = { onFormChange(null, null, null, null, null, it, null) },
                         label = { Text("پین ۴ تا ۶ رقمی (اختیاری)") },
                         singleLine = true,
+                        enabled = !state.isSaving,
+                        isError = state.staffPinError != null,
+                        supportingText = state.staffPinError?.let { err -> { Text(err) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -660,6 +935,7 @@ private fun CreateStaffDialog(
                         Text("امکان تعویض سریع با پین")
                         Switch(
                             checked = state.staffAllowPinSwitch,
+                            enabled = !state.isSaving,
                             onCheckedChange = { onFormChange(null, null, null, null, null, null, it) },
                         )
                     }
@@ -667,10 +943,22 @@ private fun CreateStaffDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = !state.isSaving) { Text("ایجاد کاربر") }
+            Button(
+                onClick = onConfirm,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(isLoading = state.isSaving, label = "ایجاد کاربر")
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -698,6 +986,7 @@ private fun AuditAndBackupTab(
                         onClick = onVerifyChain,
                         enabled = !state.isVerifyingChain,
                         shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -709,6 +998,7 @@ private fun AuditAndBackupTab(
                         onClick = onTriggerBackup,
                         enabled = !state.isBackingUp,
                         shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -721,9 +1011,9 @@ private fun AuditAndBackupTab(
         state.auditVerifyResult?.let { res ->
             StatusBadge(
                 text = if (res.valid) {
-                    "زنجیره حسابرسی سالم (${res.totalRecords} رکورد)"
+                    "زنجیره حسابرسی سالم (${res.totalRecords.formatFa()} رکورد)"
                 } else {
-                    "تغییر غیرمجاز در ردیف ${res.brokenAtSequence ?: "?"}"
+                    "تغییر غیرمجاز در ردیف ${(res.brokenAtSequence ?: 0L).formatFa()}"
                 },
                 backgroundColor = if (res.valid) GymColors.EmeraldBg else GymColors.RedBg,
                 contentColor = if (res.valid) GymColors.EmeraldFg else GymColors.RedFg,
@@ -750,24 +1040,46 @@ private fun AuditAndBackupTab(
                 onValueChange = onActionFilterChange,
                 label = { Text("فیلتر نوع عملیات (مثلاً SHIFT_CLOSED)") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onRefreshAudit() }),
+                trailingIcon = {
+                    if (state.auditActionFilter.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                onActionFilterChange("")
+                                onRefreshAudit()
+                            },
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "پاک کردن فیلتر")
+                        }
+                    }
+                },
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onRefreshAudit) {
+            IconButton(
+                onClick = onRefreshAudit,
+                modifier = Modifier.size(48.dp),
+            ) {
                 Icon(Icons.Default.Search, contentDescription = "جستجو")
             }
         }
 
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             FilterChip(
                 selected = state.auditSeverityFilter == null,
                 onClick = { onSeverityFilterChange(null) },
                 label = { Text("همه") },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             )
             AuditSeverity.entries.forEach { sev ->
                 FilterChip(
                     selected = state.auditSeverityFilter == sev,
                     onClick = { onSeverityFilterChange(sev) },
                     label = { Text(sev.labelFa()) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 )
             }
         }
@@ -775,7 +1087,13 @@ private fun AuditAndBackupTab(
         if (state.isLoadingAudit && state.auditLogs.isEmpty()) {
             LoadingStateView(label = "در حال دریافت لاگ حسابرسی...")
         } else if (state.auditLogs.isEmpty()) {
-            EmptyStateView(title = "رکورد حسابرسی یافت نشد")
+            EmptyStateView(
+                title = "رکورد حسابرسی یافت نشد",
+                subtitle = "فیلتر نوع عملیات یا سطح اهمیت را تغییر دهید و دوباره جستجو کنید.",
+                icon = Icons.Default.History,
+                actionLabel = "به‌روزرسانی لاگ",
+                onAction = onRefreshAudit,
+            )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.auditLogs, key = { it.id }) { log ->
@@ -798,8 +1116,9 @@ private fun AuditAndBackupTab(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "#${log.sequenceNumber} • ${log.actionType}",
+                                    "#${log.sequenceNumber.formatFa()} • ${log.actionType}",
                                     style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 StatusBadge(log.severity.labelFa(), bg, fg)
                             }
@@ -830,12 +1149,12 @@ private fun ChangePasswordDialog(
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
         title = { Text("تغییر رمز عبور") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.",
+                    "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.".toPersianDigits(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -844,6 +1163,9 @@ private fun ChangePasswordDialog(
                     onValueChange = { onFormChange(it, null, null) },
                     label = { Text("رمز عبور فعلی") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.currentPasswordError != null,
+                    supportingText = state.currentPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -853,6 +1175,9 @@ private fun ChangePasswordDialog(
                     onValueChange = { onFormChange(null, it, null) },
                     label = { Text("رمز عبور جدید") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.newPasswordError != null,
+                    supportingText = state.newPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -862,6 +1187,9 @@ private fun ChangePasswordDialog(
                     onValueChange = { onFormChange(null, null, it) },
                     label = { Text("تکرار رمز عبور جدید") },
                     singleLine = true,
+                    enabled = !state.isSaving,
+                    isError = state.confirmPasswordError != null,
+                    supportingText = state.confirmPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -869,12 +1197,22 @@ private fun ChangePasswordDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = !state.isSaving) {
-                Text("ذخیره رمز جدید")
+            Button(
+                onClick = onConfirm,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(isLoading = state.isSaving, label = "ذخیره رمز جدید")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -934,7 +1272,7 @@ private fun SystemHealthStatusCard(health: SystemHealthDto) {
                     color = if (hasWarning && health.backupStatus != "OK") GymColors.AmberFg else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "وب‌سوکت فعال: ${health.activeWebSocketClients}",
+                    "وب‌سوکت فعال: ${health.activeWebSocketClients.formatFa()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -944,17 +1282,17 @@ private fun SystemHealthStatusCard(health: SystemHealthDto) {
 }
 
 private fun formatBytesCompact(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
+    if (bytes <= 0L) return "۰ B"
     val gb = 1024L * 1024L * 1024L
     val mb = 1024L * 1024L
     val kb = 1024L
     return when {
         bytes >= gb -> {
             val tenths = (bytes * 10L) / gb
-            "${tenths / 10}.${tenths % 10} GB"
+            "${(tenths / 10).toString().toPersianDigits()}.${(tenths % 10).toString().toPersianDigits()} GB"
         }
-        bytes >= mb -> "${bytes / mb} MB"
-        bytes >= kb -> "${bytes / kb} KB"
-        else -> "$bytes B"
+        bytes >= mb -> "${(bytes / mb).formatFa()} MB"
+        bytes >= kb -> "${(bytes / kb).formatFa()} KB"
+        else -> "${bytes.formatFa()} B"
     }
 }

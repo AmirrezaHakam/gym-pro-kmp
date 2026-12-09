@@ -543,4 +543,178 @@ class Slice3IntegrationTest {
                 }
             }
         }
+
+    @Test
+    fun `owner dashboard weeklyTrend returns 7 oldest-to-newest buckets excluding voided invoices and voided checkins`() =
+        testApplication {
+            val (config, dbFile) = tempConfig()
+            application { gymProModule(config) }
+            val client = jsonClient()
+
+            val ownerToken = client.login("owner", "OwnerPassword123").accessToken
+
+            val openShiftResp = client.post("/api/v1/shifts/open") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(OpenShiftRequest("شیفت ترند", 200_000L))
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<ShiftDetailDto>()
+
+            val plan = client.post("/api/v1/plans") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(CreatePlanRequest("پکیج ترند", PlanType.UNLIMITED_TIME, 30, null, 0, 800_000L))
+            }.body<MembershipPlan>()
+
+            val member = client.post("/api/v1/members") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(CreateMemberRequest("عضو ترند", "09120000123"))
+            }.body<com.gympro.domain.dto.MemberDetailDto>().member
+
+            val subDetail = client.post("/api/v1/subscriptions") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    CreateSubscriptionRequest(
+                        memberId = member.id,
+                        planId = plan.id,
+                        payments = listOf(PaymentSplitDto(PaymentChannel.POS_CARD, 800_000L)),
+                    )
+                )
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<com.gympro.domain.dto.CreateSubscriptionResponse>()
+
+            val product = client.post("/api/v1/products") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    CreateProductRequest(
+                        sku = "TREND-01",
+                        name = "نوشابه انرژی",
+                        category = "DRINK",
+                        salePriceToman = 100_000L,
+                        initialStockQty = 20,
+                        initialUnitCostToman = 60_000L,
+                    )
+                )
+            }.body<Product>()
+
+            // Backdated paid invoice (moved 2 days ago via SQL below)
+            val pastInvoice = client.post("/api/v1/pos/checkout") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    PosCheckoutRequest(
+                        items = listOf(PosCheckoutItemRequest(product.id, 1)),
+                        payments = listOf(PaymentSplitDto(PaymentChannel.CASH, 100_000L)),
+                    )
+                )
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<com.gympro.domain.model.Invoice>()
+
+            // Voided invoice today -> must NOT count in revenue
+            val voidTargetInvoice = client.post("/api/v1/pos/checkout") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    PosCheckoutRequest(
+                        items = listOf(PosCheckoutItemRequest(product.id, 2)),
+                        payments = listOf(PaymentSplitDto(PaymentChannel.CASH, 200_000L)),
+                    )
+                )
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<com.gympro.domain.model.Invoice>()
+
+            client.post("/api/v1/invoices/${voidTargetInvoice.id}/void") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(com.gympro.domain.dto.VoidInvoiceRequest("خطای تست"))
+            }.also { assertEquals(HttpStatusCode.OK, it.status) }
+
+            // Check-in 1 today, Check-in 2 today voided, plus a backdated check-in row 2 days ago
+            val chk1 = client.post("/api/v1/check-ins") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    com.gympro.domain.dto.CreateCheckInRequest(
+                        memberId = member.id,
+                        subscriptionId = subDetail.subscription.id,
+                    )
+                )
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<com.gympro.domain.dto.CheckInResultDto>().checkIn
+
+            client.post("/api/v1/check-ins/${chk1.id}/checkout") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+            }.also { assertEquals(HttpStatusCode.OK, it.status) }
+
+            val chkVoid = client.post("/api/v1/check-ins") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(
+                    com.gympro.domain.dto.CreateCheckInRequest(
+                        memberId = member.id,
+                        subscriptionId = subDetail.subscription.id,
+                    )
+                )
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<com.gympro.domain.dto.CheckInResultDto>().checkIn
+
+            client.post("/api/v1/check-ins/${chkVoid.id}/void") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(com.gympro.domain.dto.VoidCheckInRequest("ورود اشتباه"))
+            }.also { assertEquals(HttpStatusCode.OK, it.status) }
+
+            val twoDaysAgoMs = System.currentTimeMillis() - 2L * 86_400_000L
+            DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}").use { conn ->
+                conn.prepareStatement("UPDATE invoices SET created_at_ms = ? WHERE id = ?").use { ps ->
+                    ps.setLong(1, twoDaysAgoMs)
+                    ps.setString(2, pastInvoice.id)
+                    ps.executeUpdate()
+                }
+                conn.prepareStatement(
+                    """
+                    INSERT INTO check_ins (
+                        id, member_id, subscription_id, locker_id, shift_id, staff_id,
+                        idempotency_key, session_deducted, status, checked_in_at_ms, checked_out_at_ms, notes
+                    ) VALUES (?, ?, ?, NULL, ?, ?, ?, 0, 'CHECKED_OUT', ?, ?, '')
+                    """.trimIndent()
+                ).use { ps ->
+                    ps.setString(1, "chk-past-1")
+                    ps.setString(2, member.id)
+                    ps.setString(3, subDetail.subscription.id)
+                    ps.setString(4, openShiftResp.shift.id)
+                    ps.setString(5, openShiftResp.shift.openedByStaffId)
+                    ps.setString(6, UUID.randomUUID().toString())
+                    ps.setLong(7, twoDaysAgoMs)
+                    ps.setLong(8, twoDaysAgoMs + 3_600_000L)
+                    ps.executeUpdate()
+                }
+            }
+
+            val dashboard = client.get("/api/v1/dashboard/summary") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+            }.also { assertEquals(HttpStatusCode.OK, it.status) }.body<OwnerDashboardDto>()
+
+            val trend = dashboard.weeklyTrend
+            assertEquals(7, trend.size)
+            for (i in 1 until trend.size) {
+                assertEquals(86_400_000L, trend[i].dateEpochMs - trend[i - 1].dateEpochMs)
+            }
+            // Bucket 4 is 2 days ago; Bucket 6 is today
+            assertEquals(100_000L, trend[4].revenueToman)
+            assertEquals(1, trend[4].checkInsCount)
+            assertEquals(800_000L, trend[6].revenueToman)
+            assertEquals(1, trend[6].checkInsCount)
+            assertEquals(0L, trend[0].revenueToman)
+            assertEquals(0, trend[0].checkInsCount)
+        }
 }

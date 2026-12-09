@@ -13,6 +13,7 @@ import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.repository.CheckInRepository
 import com.gympro.domain.repository.MemberRepository
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,8 @@ data class CheckInUiState(
     val checkInNotes: String = "",
     val voidTarget: ActiveCheckInDto? = null,
     val voidReason: String = "",
+    val voidReasonError: String? = null,
+    val showVoidConfirmStep: Boolean = false,
 )
 
 class CheckInViewModel(
@@ -48,9 +51,10 @@ class CheckInViewModel(
     fun refreshAll() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val normalizedQuery = IranianInputValidator.normalizeDigits(_uiState.value.searchQuery.trim())
             val activeRes = checkInRepository.listActiveCheckIns()
             val lockersRes = checkInRepository.listLockers()
-            val membersRes = memberRepository.searchMembers(query = _uiState.value.searchQuery, page = 1, pageSize = 25)
+            val membersRes = memberRepository.searchMembers(query = normalizedQuery, page = 1, pageSize = 25)
 
             val firstError = activeRes.exceptionOrNull()
                 ?: lockersRes.exceptionOrNull()
@@ -70,8 +74,9 @@ class CheckInViewModel(
 
     fun onSearchQueryChange(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        val normalized = IranianInputValidator.normalizeDigits(query.trim())
         viewModelScope.launch {
-            memberRepository.searchMembers(query = query, page = 1, pageSize = 25).fold(
+            memberRepository.searchMembers(query = normalized, page = 1, pageSize = 25).fold(
                 onSuccess = { page ->
                     _uiState.update { it.copy(searchResults = page.items, errorMessage = null) }
                 },
@@ -79,6 +84,17 @@ class CheckInViewModel(
                     _uiState.update { it.copy(errorMessage = err.toUserMessageFa()) }
                 },
             )
+        }
+    }
+
+    fun submitSearchEnter() {
+        val state = _uiState.value
+        val activeIds = state.activeCheckIns.map { it.checkIn.memberId }.toSet()
+        val eligible = state.searchResults.filter { it.member.isActive && it.member.id !in activeIds }
+        if (eligible.size == 1) {
+            openCheckInDialog(eligible.first())
+        } else {
+            refreshAll()
         }
     }
 
@@ -139,6 +155,7 @@ class CheckInViewModel(
 
     fun confirmCheckIn(onShiftUpdated: () -> Unit = {}) {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val memberId = state.selectedMemberDetail?.member?.id ?: return
 
         viewModelScope.launch {
@@ -178,6 +195,7 @@ class CheckInViewModel(
     }
 
     fun checkOut(checkInId: String) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
             checkInRepository.checkOut(
@@ -203,23 +221,57 @@ class CheckInViewModel(
     }
 
     fun openVoidDialog(target: ActiveCheckInDto) {
-        _uiState.update { it.copy(voidTarget = target, voidReason = "", errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                voidTarget = target,
+                voidReason = "",
+                voidReasonError = null,
+                showVoidConfirmStep = false,
+                errorMessage = null,
+            )
+        }
     }
 
     fun dismissVoidDialog() {
-        _uiState.update { it.copy(voidTarget = null, voidReason = "") }
+        _uiState.update {
+            it.copy(
+                voidTarget = null,
+                voidReason = "",
+                voidReasonError = null,
+                showVoidConfirmStep = false,
+            )
+        }
     }
 
     fun onVoidReasonChange(reason: String) {
-        _uiState.update { it.copy(voidReason = reason) }
+        _uiState.update { it.copy(voidReason = reason, voidReasonError = null) }
+    }
+
+    fun requestVoidConfirmation() {
+        val state = _uiState.value
+        if (state.voidReason.trim().isEmpty()) {
+            _uiState.update { it.copy(voidReasonError = "وارد کردن دلیل لغو ورود الزامی است.") }
+            return
+        }
+        _uiState.update { it.copy(showVoidConfirmStep = true) }
+    }
+
+    fun dismissVoidConfirmation() {
+        _uiState.update { it.copy(showVoidConfirmStep = false) }
     }
 
     fun confirmVoid() {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val target = state.voidTarget ?: return
         val reason = state.voidReason.trim()
         if (reason.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "دلیل لغو ورود الزامی است.") }
+            _uiState.update {
+                it.copy(
+                    showVoidConfirmStep = false,
+                    voidReasonError = "وارد کردن دلیل لغو ورود الزامی است.",
+                )
+            }
             return
         }
 
@@ -236,6 +288,8 @@ class CheckInViewModel(
                             isSubmitting = false,
                             voidTarget = null,
                             voidReason = "",
+                            voidReasonError = null,
+                            showVoidConfirmStep = false,
                             successMessage = "ورود ${res.memberName} لغو شد و جلسه/کمد بازگشت.",
                         )
                     }
@@ -246,6 +300,7 @@ class CheckInViewModel(
                         it.copy(
                             isSubmitting = false,
                             voidTarget = null,
+                            showVoidConfirmStep = false,
                             errorMessage = err.toUserMessageFa(),
                         )
                     }

@@ -475,6 +475,13 @@ data class LowStockProductDto(
 )
 
 @Serializable
+data class DailyTrendPointDto(
+    val dateEpochMs: Long,
+    val revenueToman: Long,
+    val checkInsCount: Int,
+)
+
+@Serializable
 data class OwnerDashboardDto(
     val snapshot: LiveMetricsSnapshotDto,
     val activeShift: ShiftDetailDto? = null,
@@ -488,6 +495,7 @@ data class OwnerDashboardDto(
     val expiringSubscriptions: List<ExpiringSubscriptionDto> = emptyList(),
     val lowStockProducts: List<LowStockProductDto> = emptyList(),
     val recentShiftAlerts: List<String> = emptyList(),
+    val weeklyTrend: List<DailyTrendPointDto> = emptyList(),
     val generatedAtMs: Long,
 )
 

@@ -16,7 +16,6 @@ import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -26,10 +25,13 @@ data class AppShellUiState(
     val showOpenShiftDialog: Boolean = false,
     val openShiftTitle: String = "شیفت پذیرش",
     val openShiftCashInput: String = "0",
+    val openShiftTitleError: String? = null,
+    val openShiftCashError: String? = null,
     val showPinSwitchDialog: Boolean = false,
     val switchableStaff: List<StaffSummaryDto> = emptyList(),
     val selectedTargetStaffId: String? = null,
     val pinInput: String = "",
+    val pinError: String? = null,
     val isSubmitting: Boolean = false,
     val dialogError: String? = null,
     val bannerMessage: String? = null,
@@ -38,6 +40,9 @@ data class AppShellUiState(
     val currentPasswordInput: String = "",
     val newPasswordInput: String = "",
     val confirmPasswordInput: String = "",
+    val currentPasswordError: String? = null,
+    val newPasswordError: String? = null,
+    val confirmPasswordError: String? = null,
     val changePasswordError: String? = null,
     val isChangingPassword: Boolean = false,
 )
@@ -92,6 +97,8 @@ class AppShellViewModel(
                 showOpenShiftDialog = true,
                 openShiftTitle = "شیفت پذیرش",
                 openShiftCashInput = "0",
+                openShiftTitleError = null,
+                openShiftCashError = null,
                 dialogError = null,
             )
         }
@@ -102,28 +109,31 @@ class AppShellViewModel(
     }
 
     fun onOpenShiftTitleChange(value: String) {
-        _uiState.update { it.copy(openShiftTitle = value, dialogError = null) }
+        _uiState.update { it.copy(openShiftTitle = value, openShiftTitleError = null, dialogError = null) }
     }
 
     fun onOpenShiftCashChange(value: String) {
-        if (value.all { it.isDigit() }) {
-            _uiState.update { it.copy(openShiftCashInput = value, dialogError = null) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(value).filter { it.isDigit() }
+        _uiState.update { it.copy(openShiftCashInput = normalized, openShiftCashError = null, dialogError = null) }
     }
 
     fun submitOpenShift() {
         val state = _uiState.value
+        if (state.isSubmitting) return
+        val title = state.openShiftTitle.trim()
         val cash = state.openShiftCashInput.toLongOrNull()
-        if (cash == null || cash < 0L) {
-            _uiState.update { it.copy(dialogError = "مبلغ تنخواه اولیه معتبر نیست.") }
+
+        val titleErr = if (title.isEmpty()) "عنوان شیفت را وارد کنید." else null
+        val cashErr = if (cash == null || cash < 0L) "مبلغ تنخواه اولیه معتبر نیست." else null
+        if (titleErr != null || cashErr != null) {
+            _uiState.update { it.copy(openShiftTitleError = titleErr, openShiftCashError = cashErr) }
             return
         }
-        val title = state.openShiftTitle.trim().ifEmpty { "شیفت پذیرش" }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, dialogError = null) }
             shiftRepository.openShift(
-                request = OpenShiftRequest(title = title, openingCashToman = cash),
+                request = OpenShiftRequest(title = title, openingCashToman = cash!!),
                 idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
             ).fold(
                 onSuccess = { opened ->
@@ -151,6 +161,7 @@ class AppShellViewModel(
             it.copy(
                 showPinSwitchDialog = true,
                 pinInput = "",
+                pinError = null,
                 dialogError = null,
             )
         }
@@ -174,7 +185,7 @@ class AppShellViewModel(
     }
 
     fun dismissPinSwitchDialog() {
-        _uiState.update { it.copy(showPinSwitchDialog = false, pinInput = "", dialogError = null) }
+        _uiState.update { it.copy(showPinSwitchDialog = false, pinInput = "", pinError = null, dialogError = null) }
     }
 
     fun onSelectTargetStaff(staffId: String) {
@@ -182,20 +193,20 @@ class AppShellViewModel(
     }
 
     fun onPinInputChange(pin: String) {
-        if (pin.length <= 8 && pin.all { it.isDigit() }) {
-            _uiState.update { it.copy(pinInput = pin, dialogError = null) }
-        }
+        val normalized = IranianInputValidator.normalizeDigits(pin).filter { it.isDigit() }.take(8)
+        _uiState.update { it.copy(pinInput = normalized, pinError = null, dialogError = null) }
     }
 
     fun submitPinSwitch() {
         val state = _uiState.value
+        if (state.isSubmitting) return
         val targetId = state.selectedTargetStaffId
         if (targetId == null) {
             _uiState.update { it.copy(dialogError = "لطفاً اپراتور مقصد را انتخاب کنید.") }
             return
         }
         if (state.pinInput.length < 4) {
-            _uiState.update { it.copy(dialogError = "پین باید حداقل ۴ رقم باشد.") }
+            _uiState.update { it.copy(pinError = "پین باید حداقل ۴ رقم باشد.") }
             return
         }
 
@@ -227,31 +238,36 @@ class AppShellViewModel(
     }
 
     fun onCurrentPasswordChange(value: String) {
-        _uiState.update { it.copy(currentPasswordInput = value, changePasswordError = null) }
+        _uiState.update { it.copy(currentPasswordInput = value, currentPasswordError = null, changePasswordError = null) }
     }
 
     fun onNewPasswordChange(value: String) {
-        _uiState.update { it.copy(newPasswordInput = value, changePasswordError = null) }
+        _uiState.update { it.copy(newPasswordInput = value, newPasswordError = null, changePasswordError = null) }
     }
 
     fun onConfirmPasswordChange(value: String) {
-        _uiState.update { it.copy(confirmPasswordInput = value, changePasswordError = null) }
+        _uiState.update { it.copy(confirmPasswordInput = value, confirmPasswordError = null, changePasswordError = null) }
     }
 
     fun submitMandatoryPasswordChange() {
         val state = _uiState.value
-        if (state.currentPasswordInput.isEmpty()) {
-            _uiState.update { it.copy(changePasswordError = "رمز عبور فعلی را وارد کنید.") }
-            return
-        }
-        if (!IranianInputValidator.isStrongPassword(state.newPasswordInput)) {
+        if (state.isChangingPassword) return
+        val curErr = if (state.currentPasswordInput.isEmpty()) "رمز عبور فعلی را وارد کنید." else null
+        val newErr = if (!IranianInputValidator.isStrongPassword(state.newPasswordInput)) {
+            "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد."
+        } else null
+        val confErr = if (state.newPasswordInput != state.confirmPasswordInput) {
+            "تکرار رمز عبور با رمز عبور جدید مطابقت ندارد."
+        } else null
+
+        if (curErr != null || newErr != null || confErr != null) {
             _uiState.update {
-                it.copy(changePasswordError = "رمز عبور جدید باید حداقل ۸ کاراکتر و شامل حروف و عدد باشد.")
+                it.copy(
+                    currentPasswordError = curErr,
+                    newPasswordError = newErr,
+                    confirmPasswordError = confErr,
+                )
             }
-            return
-        }
-        if (state.newPasswordInput != state.confirmPasswordInput) {
-            _uiState.update { it.copy(changePasswordError = "تکرار رمز عبور با رمز عبور جدید مطابقت ندارد.") }
             return
         }
 
@@ -270,6 +286,9 @@ class AppShellViewModel(
                             currentPasswordInput = "",
                             newPasswordInput = "",
                             confirmPasswordInput = "",
+                            currentPasswordError = null,
+                            newPasswordError = null,
+                            confirmPasswordError = null,
                             changePasswordError = null,
                             bannerMessage = "رمز عبور با موفقیت به‌روزرسانی شد.",
                             bannerIsError = false,

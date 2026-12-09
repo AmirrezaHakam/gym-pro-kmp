@@ -5,6 +5,9 @@ import com.gympro.data.repository.SessionManager
 import com.gympro.data.repository.SessionState
 import com.gympro.data.storage.InMemoryAppConfigStore
 import com.gympro.data.storage.InMemoryTokenStore
+import com.gympro.data.storage.THEME_MODE_DARK
+import com.gympro.data.storage.THEME_MODE_LIGHT
+import com.gympro.data.storage.THEME_MODE_SYSTEM
 import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
@@ -880,6 +883,25 @@ class KtorClientAndApiTests {
         val csv = api.exportFinancialCsv()
         assertTrue(csv.startsWith("\uFEFF"))
         assertTrue(csv.contains("درآمد"))
+    }
+
+    @Test
+    fun inMemoryAppConfigStoreNormalizesAndEmitsThemeMode() {
+        val store = InMemoryAppConfigStore()
+        assertEquals(THEME_MODE_SYSTEM, store.getThemeMode())
+        assertEquals(THEME_MODE_SYSTEM, store.themeModeFlow.value)
+
+        store.setThemeMode("dark")
+        assertEquals(THEME_MODE_DARK, store.getThemeMode())
+        assertEquals(THEME_MODE_DARK, store.themeModeFlow.value)
+
+        store.setThemeMode("  light ")
+        assertEquals(THEME_MODE_LIGHT, store.getThemeMode())
+        assertEquals(THEME_MODE_LIGHT, store.themeModeFlow.value)
+
+        store.setThemeMode("unexpected")
+        assertEquals(THEME_MODE_SYSTEM, store.getThemeMode())
+        assertEquals(THEME_MODE_SYSTEM, store.themeModeFlow.value)
     }
 
     private fun sampleDashboard(): OwnerDashboardDto = OwnerDashboardDto(

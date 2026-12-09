@@ -6,6 +6,7 @@ import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.remote.ApiException
 import com.gympro.data.repository.AuthRepositoryImpl
 import com.gympro.data.storage.AppConfigStore
+import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,9 @@ data class LoginUiState(
     val isDemoMode: Boolean = false,
     val isLoading: Boolean = false,
     val rateLimitSecondsRemaining: Int = 0,
+    val identifierError: String? = null,
+    val passwordError: String? = null,
+    val serverUrlError: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -50,15 +54,33 @@ class AuthViewModel(
     }
 
     fun onIdentifierChange(value: String) {
-        _uiState.update { it.copy(identifier = value, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                identifier = IranianInputValidator.normalizeDigits(value),
+                identifierError = null,
+                errorMessage = null,
+            )
+        }
     }
 
     fun onPasswordChange(value: String) {
-        _uiState.update { it.copy(password = value, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                password = value,
+                passwordError = null,
+                errorMessage = null,
+            )
+        }
     }
 
     fun onServerUrlChange(value: String) {
-        _uiState.update { it.copy(serverUrl = value, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                serverUrl = value,
+                serverUrlError = null,
+                errorMessage = null,
+            )
+        }
     }
 
     fun toggleServerConfig() {
@@ -81,12 +103,26 @@ class AuthViewModel(
 
     fun login() {
         val state = _uiState.value
-        if (state.rateLimitSecondsRemaining > 0) return
+        if (state.isLoading || state.rateLimitSecondsRemaining > 0) return
 
-        val id = state.identifier.trim()
+        val id = IranianInputValidator.normalizeDigits(state.identifier.trim())
         val pass = state.password
-        if (id.isEmpty() || pass.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "نام کاربری و رمز عبور را وارد کنید.") }
+        val trimmedUrl = state.serverUrl.trim()
+
+        val idErr = if (id.isEmpty()) "نام کاربری یا شماره موبایل را وارد کنید." else null
+        val passErr = if (pass.isEmpty()) "رمز عبور را وارد کنید." else null
+        val urlErr = if (state.showServerConfig && trimmedUrl.isEmpty()) {
+            "آدرس سرور نمی‌تواند خالی باشد."
+        } else null
+
+        if (idErr != null || passErr != null || urlErr != null) {
+            _uiState.update {
+                it.copy(
+                    identifierError = idErr,
+                    passwordError = passErr,
+                    serverUrlError = urlErr,
+                )
+            }
             return
         }
 

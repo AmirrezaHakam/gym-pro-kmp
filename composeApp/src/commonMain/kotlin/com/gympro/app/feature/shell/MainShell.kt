@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -580,7 +581,7 @@ private fun OpenShiftDialog(
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSubmitting) onDismiss() },
         title = { Text("باز کردن شیفت جدید") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -592,6 +593,9 @@ private fun OpenShiftDialog(
                     onValueChange = onTitleChange,
                     label = { Text("عنوان شیفت") },
                     singleLine = true,
+                    enabled = !state.isSubmitting,
+                    isError = state.openShiftTitleError != null,
+                    supportingText = state.openShiftTitleError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -599,18 +603,34 @@ private fun OpenShiftDialog(
                     onValueChange = onCashChange,
                     label = { Text("تنخواه نقدی اولیه (تومان)") },
                     singleLine = true,
+                    enabled = !state.isSubmitting,
+                    isError = state.openShiftCashError != null,
+                    supportingText = state.openShiftCashError?.let { err -> { Text(err) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = !state.isSubmitting) {
-                Text("شروع شیفت")
+            Button(
+                onClick = onConfirm,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                com.gympro.app.ui.components.LoadingButtonContent(
+                    isLoading = state.isSubmitting,
+                    label = "شروع شیفت",
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -624,7 +644,7 @@ private fun PinSwitchDialog(
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.isSubmitting) onDismiss() },
         title = { Text("تغییر سریع اپراتور با پین") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -642,6 +662,7 @@ private fun PinSwitchDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clickable { onSelectStaff(staff.id) }
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -659,6 +680,9 @@ private fun PinSwitchDialog(
                     onValueChange = onPinChange,
                     label = { Text("پین ۴ تا ۶ رقمی") },
                     singleLine = true,
+                    enabled = !state.isSubmitting,
+                    isError = state.pinError != null,
+                    supportingText = state.pinError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth(),
@@ -669,12 +693,22 @@ private fun PinSwitchDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isSubmitting && state.selectedTargetStaffId != null,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text("تغییر اپراتور")
+                com.gympro.app.ui.components.LoadingButtonContent(
+                    isLoading = state.isSubmitting,
+                    label = "تغییر اپراتور",
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("انصراف") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
         },
     )
 }
@@ -706,6 +740,9 @@ private fun MandatoryChangePasswordDialog(
                     onValueChange = onCurrentChange,
                     label = { Text("رمز عبور فعلی") },
                     singleLine = true,
+                    enabled = !state.isChangingPassword,
+                    isError = state.currentPasswordError != null,
+                    supportingText = state.currentPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -715,6 +752,9 @@ private fun MandatoryChangePasswordDialog(
                     onValueChange = onNewChange,
                     label = { Text("رمز عبور جدید") },
                     singleLine = true,
+                    enabled = !state.isChangingPassword,
+                    isError = state.newPasswordError != null,
+                    supportingText = state.newPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -724,6 +764,9 @@ private fun MandatoryChangePasswordDialog(
                     onValueChange = onConfirmChange,
                     label = { Text("تکرار رمز عبور جدید") },
                     singleLine = true,
+                    enabled = !state.isChangingPassword,
+                    isError = state.confirmPasswordError != null,
+                    supportingText = state.confirmPasswordError?.let { err -> { Text(err) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
@@ -731,12 +774,23 @@ private fun MandatoryChangePasswordDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onSubmit, enabled = !state.isChangingPassword) {
-                Text("ثبت رمز عبور جدید")
+            Button(
+                onClick = onSubmit,
+                enabled = !state.isChangingPassword,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                com.gympro.app.ui.components.LoadingButtonContent(
+                    isLoading = state.isChangingPassword,
+                    label = "ثبت رمز عبور جدید",
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onLogout, enabled = !state.isChangingPassword) {
+            TextButton(
+                onClick = onLogout,
+                enabled = !state.isChangingPassword,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
                 Text("خروج")
             }
         },
