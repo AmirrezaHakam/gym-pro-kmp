@@ -39,6 +39,7 @@ object MembersTable : Table("members") {
     val emergencyContactName = text("emergency_contact_name").nullable()
     val emergencyContactPhone = text("emergency_contact_phone").nullable()
     val photoPath = text("photo_path").nullable()
+    val photoFilename = text("photo_filename").nullable()
     val notes = text("notes")
     val walletBalanceToman = long("wallet_balance_toman")
     val debtBalanceToman = long("debt_balance_toman")
@@ -295,6 +296,22 @@ object DebtLedgerTable : Table("debt_ledger") {
     val shiftId = text("shift_id").nullable()
     val note = text("note")
     val staffId = text("staff_id")
+    val createdAtMs = long("created_at_ms")
+    override val primaryKey = PrimaryKey(id)
+}
+
+object SmsLogsTable : Table("sms_logs") {
+    val id = text("id")
+    val memberId = text("member_id").nullable()
+    val recipientMobile = text("recipient_mobile")
+    val templateType = text("template_type")
+    val messageBody = text("message_body")
+    val provider = text("provider")
+    val status = text("status")
+    val providerMessageId = text("provider_message_id").nullable()
+    val costToman = long("cost_toman")
+    val errorMessage = text("error_message").nullable()
+    val sentByStaffId = text("sent_by_staff_id").nullable()
     val createdAtMs = long("created_at_ms")
     override val primaryKey = PrimaryKey(id)
 }

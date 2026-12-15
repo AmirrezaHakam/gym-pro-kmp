@@ -15,6 +15,7 @@ import com.gympro.data.repository.MemberRepositoryImpl
 import com.gympro.data.repository.PosRepositoryImpl
 import com.gympro.data.repository.ProductRepositoryImpl
 import com.gympro.data.repository.ReportRepositoryImpl
+import com.gympro.data.repository.RetentionSmsRepositoryImpl
 import com.gympro.data.repository.SessionManager
 import com.gympro.data.repository.ShiftRepositoryImpl
 import com.gympro.data.repository.StaffAdminRepository
@@ -33,6 +34,7 @@ import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
 import com.gympro.domain.repository.ReportRepository
+import com.gympro.domain.repository.RetentionSmsRepository
 import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import io.ktor.client.HttpClient
@@ -163,6 +165,12 @@ fun dataModule(): Module = module {
     }
     single<ReportRepository> {
         ReportRepositoryImpl(
+            api = get(),
+            sessionManager = get(),
+        )
+    }
+    single<RetentionSmsRepository> {
+        RetentionSmsRepositoryImpl(
             api = get(),
             sessionManager = get(),
         )

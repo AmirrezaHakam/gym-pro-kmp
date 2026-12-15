@@ -37,6 +37,10 @@ import com.gympro.server.service.MemberAndPlanService.Companion.toMember
 import com.gympro.server.service.ProductAndInventoryService.Companion.toProduct
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.Column
+import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -608,8 +612,8 @@ class PosAndInvoiceService(
         val hasCashPayment = originalPayments.any { it.channel == PaymentChannel.CASH }
         val currentOpenShiftId = if (hasCashPayment) ShiftService.requireOpenShiftIdInTx() else null
 
-        var walletDeltaToRestore = 0L
-        var creditDebtToReverse = 0L
+        var walletDeltaToRestoreToman = 0L
+        var creditChargeToman = 0L
         for (p in originalPayments) {
             PaymentsTable.insert {
                 it[id] = UUID.randomUUID().toString()
@@ -634,62 +638,83 @@ class PosAndInvoiceService(
             }
 
             if (p.channel == PaymentChannel.WALLET_DEDUCT) {
-                walletDeltaToRestore += p.amountToman
+                walletDeltaToRestoreToman += p.amountToman
             }
             if (p.channel == PaymentChannel.CREDIT_DEBT) {
-                creditDebtToReverse += p.amountToman
+                creditChargeToman += p.amountToman
             }
         }
 
         // If this was a WALLET_TOPUP invoice, reverse credited TOPUP/BONUS entries
         if (existing.invoiceType == InvoiceType.WALLET_TOPUP && existing.memberId != null) {
-            val creditedAmount = WalletLedgerTable.selectAll()
+            val creditedAmountToman = WalletLedgerTable.selectAll()
                 .where { WalletLedgerTable.referenceInvoiceId eq invoiceId }
                 .sumOf { it[WalletLedgerTable.signedAmountToman] }
-            walletDeltaToRestore -= creditedAmount
+            walletDeltaToRestoreToman -= creditedAmountToman
         }
 
+        var unpaidDebtReversedToman = 0L
+        var settledCreditRefundedToWalletToman = 0L
         val targetMemberId = existing.memberId
-        if ((walletDeltaToRestore != 0L || creditDebtToReverse > 0L) && targetMemberId != null) {
+        if ((walletDeltaToRestoreToman != 0L || creditChargeToman > 0L) && targetMemberId != null) {
             val member = MembersTable.selectAll()
                 .where { MembersTable.id eq targetMemberId }
                 .single()
                 .toMember()
-            val newWalletBalance = (member.walletBalanceToman + walletDeltaToRestore).coerceAtLeast(0L)
-            val newDebtBalance = (member.debtBalanceToman - creditDebtToReverse).coerceAtLeast(0L)
-            MembersTable.update({ MembersTable.id eq member.id }) {
-                if (walletDeltaToRestore != 0L) it[walletBalanceToman] = newWalletBalance
-                if (creditDebtToReverse > 0L) it[debtBalanceToman] = newDebtBalance
-                it[updatedAtMs] = nowMs
+            if (creditChargeToman > 0L) {
+                val credit = allocateCreditVoidInTx(member, invoiceId, creditChargeToman)
+                unpaidDebtReversedToman = credit.unpaidToman
+                settledCreditRefundedToWalletToman = credit.settledToman
             }
-            if (walletDeltaToRestore != 0L) {
+
+            val walletAfterDirectReversalToman = Math.addExact(
+                member.walletBalanceToman, walletDeltaToRestoreToman,
+            ).coerceAtLeast(0L)
+            val walletRefunds = listOf(
+                (walletAfterDirectReversalToman - member.walletBalanceToman) to
+                    "برگشت تراکنش کیف پول بابت ابطال ${existing.invoiceNumber}: $reason",
+                settledCreditRefundedToWalletToman to
+                    "بازگشت مبلغ تسویه‌شده بابت ابطال فاکتور نسیه ${existing.invoiceNumber}",
+            ).filter { (amountToman, _) -> amountToman != 0L }
+
+            var walletBalanceToman = member.walletBalanceToman
+            for ((index, refund) in walletRefunds.withIndex()) {
+                val (amountToman, note) = refund
+                walletBalanceToman = Math.addExact(walletBalanceToman, amountToman)
                 WalletLedgerTable.insert {
                     it[id] = UUID.randomUUID().toString()
                     it[memberId] = member.id
                     it[entryType] = WalletLedgerEntryType.REFUND.name
-                    it[signedAmountToman] = walletDeltaToRestore
-                    it[resultingBalanceToman] = newWalletBalance
+                    it[signedAmountToman] = amountToman
+                    it[resultingBalanceToman] = walletBalanceToman
                     it[referenceInvoiceId] = invoiceId
-                    it[note] = "برگشت تراکنش کیف پول بابت ابطال ${existing.invoiceNumber}: $reason"
+                    it[WalletLedgerTable.note] = note
                     it[WalletLedgerTable.staffId] = staffId
-                    it[createdAtMs] = nowMs
+                    it[createdAtMs] = nowMs + index
                 }
             }
-            if (creditDebtToReverse > 0L) {
-                val actualDebtDelta = newDebtBalance - member.debtBalanceToman
+
+            val newDebtBalanceToman = member.debtBalanceToman - unpaidDebtReversedToman
+            if (unpaidDebtReversedToman > 0L) {
                 DebtLedgerTable.insert {
                     it[id] = UUID.randomUUID().toString()
                     it[memberId] = member.id
                     it[entryType] = DebtLedgerEntryType.VOID_REVERSAL.name
-                    it[signedAmountToman] = actualDebtDelta
-                    it[resultingDebtToman] = newDebtBalance
+                    it[signedAmountToman] = -unpaidDebtReversedToman
+                    it[resultingDebtToman] = newDebtBalanceToman
                     it[paymentChannel] = null
                     it[referenceInvoiceId] = invoiceId
                     it[DebtLedgerTable.shiftId] = existing.shiftId
                     it[note] = "برگشت نسیه بابت ابطال ${existing.invoiceNumber}: $reason"
                     it[DebtLedgerTable.staffId] = staffId
-                    it[createdAtMs] = nowMs + 1L
+                    it[createdAtMs] = nowMs
                 }
+            }
+
+            MembersTable.update({ MembersTable.id eq member.id }) {
+                if (walletRefunds.isNotEmpty()) it[MembersTable.walletBalanceToman] = walletBalanceToman
+                if (unpaidDebtReversedToman > 0L) it[debtBalanceToman] = newDebtBalanceToman
+                it[updatedAtMs] = nowMs
             }
         }
 
@@ -717,8 +742,20 @@ class PosAndInvoiceService(
             severity = AuditSeverity.WARNING,
             entityType = "INVOICE",
             entityId = invoiceId,
-            description = "ابطال فاکتور ${existing.invoiceNumber} به دلیل: $reason",
-            metadataJson = """{"invoiceNumber":"${existing.invoiceNumber}","totalPayableToman":${existing.totalPayableToman},"reason":"$reason"}""",
+            description = buildString {
+                append("ابطال فاکتور ${existing.invoiceNumber} به دلیل: $reason")
+                if (creditChargeToman > 0L) {
+                    append("؛ برگشت بدهی پرداخت‌نشده: $unpaidDebtReversedToman تومان")
+                    append("؛ بازگشت مبلغ تسویه‌شده به کیف پول: $settledCreditRefundedToWalletToman تومان")
+                }
+            },
+            metadataJson = buildJsonObject {
+                put("invoiceNumber", existing.invoiceNumber)
+                put("totalPayableToman", existing.totalPayableToman)
+                put("reason", reason)
+                put("unpaidDebtReversedToman", unpaidDebtReversedToman)
+                put("settledCreditRefundedToWalletToman", settledCreditRefundedToWalletToman)
+            }.toString(),
             timestampMs = nowMs,
         )
 
@@ -734,6 +771,78 @@ class PosAndInvoiceService(
 
         return loadInvoiceInTx(invoiceId)
     }
+
+    private data class CreditVoidAmounts(val unpaidToman: Long, val settledToman: Long)
+
+    private fun allocateCreditVoidInTx(member: Member, invoiceId: String, creditChargeToman: Long): CreditVoidAmounts {
+        val unpaidByInvoice = linkedMapOf<String, Long>()
+        var currentMemberDebtToman = 0L
+        var chargedOnInvoiceToman = 0L
+        var settledOnInvoiceToman = 0L
+
+        fun allocateFifo(amountToman: Long, isSettlement: Boolean) {
+            var remainingToman = amountToman
+            val charges = unpaidByInvoice.entries.iterator()
+            while (remainingToman > 0L && charges.hasNext()) {
+                val charge = charges.next()
+                val appliedToman = minOf(remainingToman, charge.value)
+                if (isSettlement && charge.key == invoiceId) settledOnInvoiceToman += appliedToman
+                remainingToman -= appliedToman
+                val unpaidToman = charge.value - appliedToman
+                if (unpaidToman == 0L) charges.remove() else charge.setValue(unpaidToman)
+            }
+            if (remainingToman != 0L) debtLedgerMismatch()
+        }
+
+        // SQLite rowid follows insertion order even when entries have equal or offset timestamps.
+        val ledgerRowId = Column(DebtLedgerTable, "rowid", LongColumnType())
+        val entries = DebtLedgerTable.selectAll()
+            .where { DebtLedgerTable.memberId eq member.id }
+            .orderBy(ledgerRowId, SortOrder.ASC)
+        for (entry in entries) {
+            val amountToman = entry[DebtLedgerTable.signedAmountToman]
+            val reference = entry[DebtLedgerTable.referenceInvoiceId]
+            currentMemberDebtToman = Math.addExact(currentMemberDebtToman, amountToman)
+            when (entry[DebtLedgerTable.entryType]) {
+                DebtLedgerEntryType.CHARGE_CREDIT.name -> {
+                    if (reference == null || amountToman <= 0L) debtLedgerMismatch()
+                    unpaidByInvoice[reference] = unpaidByInvoice.getOrDefault(reference, 0L) + amountToman
+                    if (reference == invoiceId) chargedOnInvoiceToman += amountToman
+                }
+                DebtLedgerEntryType.SETTLE_PAYMENT.name -> {
+                    if (amountToman >= 0L || currentMemberDebtToman < 0L) debtLedgerMismatch()
+                    allocateFifo(-amountToman, isSettlement = true)
+                }
+                DebtLedgerEntryType.VOID_REVERSAL.name -> {
+                    if (reference == null || amountToman > 0L || currentMemberDebtToman < 0L) debtLedgerMismatch()
+                    val reverseToman = -amountToman
+                    val unpaidToman = unpaidByInvoice.getOrDefault(reference, 0L)
+                    val appliedToman = minOf(reverseToman, unpaidToman)
+                    if (appliedToman == unpaidToman) unpaidByInvoice.remove(reference)
+                    else unpaidByInvoice[reference] = unpaidToman - appliedToman
+
+                    // Older voids could consume other unpaid charges. Keep those reductions
+                    // in the balance without treating them as money paid by the member.
+                    allocateFifo(reverseToman - appliedToman, isSettlement = false)
+                }
+                else -> debtLedgerMismatch()
+            }
+        }
+
+        val unpaidOnInvoiceToman = unpaidByInvoice.getOrDefault(invoiceId, 0L)
+        if (currentMemberDebtToman != member.debtBalanceToman || chargedOnInvoiceToman != creditChargeToman ||
+            unpaidOnInvoiceToman + settledOnInvoiceToman > creditChargeToman
+        ) {
+            debtLedgerMismatch()
+        }
+        return CreditVoidAmounts(unpaidOnInvoiceToman, settledOnInvoiceToman)
+    }
+
+    private fun debtLedgerMismatch(): Nothing = throw AppException(
+        status = HttpStatusCode.Conflict,
+        code = "DEBT_LEDGER_MISMATCH",
+        messageFa = "مانده بدهی عضو با سوابق دفتر بدهی سازگار نیست و فاکتور ابطال نشد.",
+    )
 
     private fun loadInvoiceInTx(invoiceId: String): Invoice {
         val row = InvoicesTable.selectAll()

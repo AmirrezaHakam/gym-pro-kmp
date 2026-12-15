@@ -1,6 +1,8 @@
 package com.gympro.server.service
 
 import com.gympro.domain.calculator.CashDrawerReconciler
+import com.gympro.domain.dto.AtRiskMemberDto
+import com.gympro.domain.dto.ChurnRiskReason
 import com.gympro.domain.dto.DailyTrendPointDto
 import com.gympro.domain.dto.ExpiringSubscriptionDto
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
@@ -13,6 +15,7 @@ import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.ShiftStatus
+import com.gympro.domain.model.SmsSendStatus
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.server.db.CashLedgerTable
 import com.gympro.server.db.CheckInsTable
@@ -23,7 +26,9 @@ import com.gympro.server.db.MembersTable
 import com.gympro.server.db.PaymentsTable
 import com.gympro.server.db.ProductsTable
 import com.gympro.server.db.ShiftsTable
+import com.gympro.server.db.SmsLogsTable
 import com.gympro.server.db.SubscriptionsTable
+import com.gympro.server.service.MemberAndPlanService.Companion.toSubscription
 import com.gympro.server.service.ShiftService.Companion.toCashLedgerEntry
 import com.gympro.server.service.ShiftService.Companion.toShift
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -57,6 +62,10 @@ class DashboardService(
             nowMs = System.currentTimeMillis(),
             withinDays = withinDays.coerceIn(1, 60),
         )
+    }
+
+    fun listAtRiskMembers(nowMs: Long = System.currentTimeMillis()): List<AtRiskMemberDto> = transaction(database) {
+        computeAtRiskMembersInTx(nowMs)
     }
 
     fun getOwnerDashboard(fromMs: Long? = null, toMs: Long? = null): OwnerDashboardDto {
@@ -156,6 +165,7 @@ class DashboardService(
                 }
 
             val weeklyTrend = computeWeeklyTrendInTx(todayTehran = LocalDate.now(tehranZone), tehranZone = tehranZone)
+            val atRiskMembers = computeAtRiskMembersInTx(nowMs)
 
             OwnerDashboardDto(
                 snapshot = snapshot,
@@ -171,6 +181,7 @@ class DashboardService(
                 lowStockProducts = lowStock,
                 recentShiftAlerts = shiftAlerts,
                 weeklyTrend = weeklyTrend,
+                atRiskMembers = atRiskMembers,
                 generatedAtMs = nowMs,
             )
         }
@@ -260,6 +271,99 @@ class DashboardService(
                 daysRemaining = daysRemaining,
             )
         }
+    }
+
+    private fun computeAtRiskMembersInTx(nowMs: Long): List<AtRiskMemberDto> {
+        val activeMembers = MembersTable.selectAll()
+            .where { MembersTable.isActive eq 1 }
+            .toList()
+        if (activeMembers.isEmpty()) return emptyList()
+
+        val activeSubsByMember = SubscriptionsTable.selectAll()
+            .where { SubscriptionsTable.status eq SubscriptionStatus.ACTIVE.name }
+            .map { it.toSubscription() }
+            .groupBy { it.memberId }
+
+        val lastCheckInByMember = mutableMapOf<String, Long>()
+        CheckInsTable.selectAll()
+            .where { CheckInsTable.status neq CheckInStatus.VOIDED.name }
+            .forEach { row ->
+                val mId = row[CheckInsTable.memberId]
+                val ts = row[CheckInsTable.checkedInAtMs]
+                val prev = lastCheckInByMember[mId]
+                if (prev == null || ts > prev) {
+                    lastCheckInByMember[mId] = ts
+                }
+            }
+
+        val lastReminderByMember = mutableMapOf<String, Long>()
+        SmsLogsTable.selectAll()
+            .where { SmsLogsTable.status neq SmsSendStatus.FAILED.name }
+            .forEach { row ->
+                val mId = row[SmsLogsTable.memberId] ?: return@forEach
+                val ts = row[SmsLogsTable.createdAtMs]
+                val prev = lastReminderByMember[mId]
+                if (prev == null || ts > prev) {
+                    lastReminderByMember[mId] = ts
+                }
+            }
+
+        val atRisk = mutableListOf<AtRiskMemberDto>()
+        for (memberRow in activeMembers) {
+            val memberId = memberRow[MembersTable.id]
+            val memberSubs = activeSubsByMember[memberId].orEmpty()
+            val currentSub = memberSubs
+                .filter {
+                    it.startsAtMs <= nowMs &&
+                        it.effectiveEndsAtMs >= nowMs &&
+                        (it.remainingSessions == null || it.remainingSessions!! > 0)
+                }
+                .minByOrNull { it.effectiveEndsAtMs }
+                ?: continue
+
+            val msUntilExpiry = currentSub.effectiveEndsAtMs - nowMs
+            val daysUntilExpiry = ceil(msUntilExpiry.toDouble() / MS_PER_DAY.toDouble())
+                .toInt()
+                .coerceAtLeast(0)
+            val hasQueuedRenewal = memberSubs.any { other ->
+                other.id != currentSub.id &&
+                    (other.startsAtMs > nowMs || other.effectiveEndsAtMs > currentSub.effectiveEndsAtMs)
+            }
+            val isExpiringNoRenewal = msUntilExpiry <= 3L * MS_PER_DAY && !hasQueuedRenewal
+
+            val lastCheckInMs = lastCheckInByMember[memberId]
+            val elapsedSinceVisitMs = if (lastCheckInMs != null) {
+                nowMs - lastCheckInMs
+            } else {
+                nowMs - currentSub.startsAtMs
+            }
+            val daysSinceLastCheckIn = (elapsedSinceVisitMs / MS_PER_DAY).toInt().coerceAtLeast(0)
+            val isInactive10Days = elapsedSinceVisitMs >= 10L * MS_PER_DAY
+
+            if (!isExpiringNoRenewal && !isInactive10Days) continue
+
+            val reason = if (isExpiringNoRenewal) {
+                ChurnRiskReason.EXPIRING_NO_RENEWAL
+            } else {
+                ChurnRiskReason.INACTIVE_10_DAYS
+            }
+
+            atRisk += AtRiskMemberDto(
+                memberId = memberId,
+                memberName = memberRow[MembersTable.fullName],
+                memberMobile = memberRow[MembersTable.mobile],
+                reason = reason,
+                daysSinceLastCheckIn = daysSinceLastCheckIn,
+                daysUntilExpiry = daysUntilExpiry,
+                lastReminderSentAtMs = lastReminderByMember[memberId],
+            )
+        }
+
+        return atRisk.sortedWith(
+            compareBy<AtRiskMemberDto> { if (it.reason == ChurnRiskReason.EXPIRING_NO_RENEWAL) 0 else 1 }
+                .thenBy { it.daysUntilExpiry ?: Int.MAX_VALUE }
+                .thenByDescending { it.daysSinceLastCheckIn ?: 0 }
+        ).take(30)
     }
 
     companion object {

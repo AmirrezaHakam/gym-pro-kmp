@@ -7,14 +7,18 @@ import com.gympro.data.remote.LiveMetricsSocketClient
 import com.gympro.data.remote.SocketConnectionState
 import com.gympro.data.repository.SessionManager
 import com.gympro.data.repository.SessionState
+import com.gympro.data.storage.IdempotencyKeyGenerator
+import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
 import com.gympro.domain.dto.OwnerDashboardDto
+import com.gympro.domain.dto.SendReminderRequest
+import com.gympro.domain.model.SmsTemplateType
 import com.gympro.domain.repository.DashboardRepository
+import com.gympro.domain.repository.RetentionSmsRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -25,12 +29,15 @@ data class DashboardUiState(
     val lastLiveEventNote: String? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val sendingReminderMemberIds: Set<String> = emptySet(),
+    val reminderFeedbackMessage: String? = null,
 )
 
 class DashboardViewModel(
     private val dashboardRepository: DashboardRepository,
     private val liveMetricsSocketClient: LiveMetricsSocketClient,
     private val sessionManager: SessionManager,
+    private val retentionSmsRepository: RetentionSmsRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -121,6 +128,57 @@ class DashboardViewModel(
         }
     }
 
+    fun sendChurnReminder(member: AtRiskMemberDto) {
+        val repo = retentionSmsRepository ?: return
+        if (member.memberId in _uiState.value.sendingReminderMemberIds) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    sendingReminderMemberIds = it.sendingReminderMemberIds + member.memberId,
+                    errorMessage = null,
+                    reminderFeedbackMessage = null,
+                )
+            }
+            repo.sendReminder(
+                request = SendReminderRequest(
+                    memberId = member.memberId,
+                    templateType = SmsTemplateType.EXPIRY_REMINDER,
+                ),
+                idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+            ).fold(
+                onSuccess = { smsLog ->
+                    _uiState.update { state ->
+                        val updatedAtRisk = state.summary?.atRiskMembers?.map { item ->
+                            if (item.memberId == member.memberId) {
+                                item.copy(lastReminderSentAtMs = smsLog.createdAtMs)
+                            } else {
+                                item
+                            }
+                        }
+                        state.copy(
+                            sendingReminderMemberIds = state.sendingReminderMemberIds - member.memberId,
+                            summary = if (updatedAtRisk != null) {
+                                state.summary.copy(atRiskMembers = updatedAtRisk)
+                            } else {
+                                state.summary
+                            },
+                            reminderFeedbackMessage = "پیام یادآوری برای ${member.memberName} ثبت شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            sendingReminderMemberIds = it.sendingReminderMemberIds - member.memberId,
+                            errorMessage = err.toUserMessageFa(),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     private fun refreshSummarySilently() {
         if (!sessionManager.hasValidSession()) return
         viewModelScope.launch {
@@ -136,7 +194,7 @@ class DashboardViewModel(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, reminderFeedbackMessage = null) }
     }
 
     private fun eventTypeLabelFa(type: String): String = when (type) {

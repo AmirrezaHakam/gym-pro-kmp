@@ -80,6 +80,7 @@ class Slice3IntegrationTest {
             seedEnabled = true,
             seedOwnerPassword = "OwnerPassword123",
             backupDir = backupDir.absolutePath,
+            allowPlaintextBackup = true,
             enableBackupScheduler = false,
             skipInitialOwnerPasswordRotationForTests = true,
         )
@@ -530,6 +531,7 @@ class Slice3IntegrationTest {
                 header("Idempotency-Key", UUID.randomUUID().toString())
             }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<BackupResponse>()
 
+            assertFalse(backupResp.encrypted)
             val backupFile = File(config.backupDir, backupResp.filename)
             assertTrue(backupFile.exists())
             assertTrue(backupFile.length() > 0L)

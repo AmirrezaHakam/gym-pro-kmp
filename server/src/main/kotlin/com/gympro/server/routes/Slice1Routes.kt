@@ -16,24 +16,34 @@ import com.gympro.domain.dto.RefreshTokenRequest
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
+import com.gympro.domain.dto.UploadMemberPhotoRequest
 import com.gympro.domain.dto.VoidCheckInRequest
+import com.gympro.domain.model.SmsTemplateType
 import com.gympro.domain.model.StaffRole
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.DatabaseHandle
+import com.gympro.server.plugins.AppException
 import com.gympro.server.plugins.requireRoles
 import com.gympro.server.plugins.requireStaff
 import com.gympro.server.service.AuthService
 import com.gympro.server.service.CheckInAndLockerService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.MemberAndPlanService
+import com.gympro.server.service.MemberPhotoService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
 import com.gympro.server.service.SystemInfoService
+import com.gympro.server.sms.SmsService
+import com.gympro.server.sms.SmsTemplates
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
+import io.ktor.server.request.contentType
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -42,6 +52,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Base64
 
 fun Route.registerSlice1Routes(
     config: ServerConfig,
@@ -52,6 +63,8 @@ fun Route.registerSlice1Routes(
     memberAndPlanService: MemberAndPlanService,
     subscriptionService: SubscriptionService,
     checkInAndLockerService: CheckInAndLockerService,
+    memberPhotoService: MemberPhotoService,
+    smsService: SmsService,
 ) {
     get("/health") {
         val dbOk = withContext(Dispatchers.IO) {
@@ -205,6 +218,15 @@ fun Route.registerSlice1Routes(
                         call = call,
                         staffId = staff.staffId,
                         successStatus = HttpStatusCode.Created,
+                        afterCommit = { detail ->
+                            smsService.sendSms(
+                                memberId = detail.member.id,
+                                recipientMobile = detail.member.mobile,
+                                templateType = SmsTemplateType.WELCOME,
+                                messageBody = SmsTemplates.welcome(detail.member.fullName, detail.member.memberCode),
+                                sentByStaffId = staff.staffId,
+                            )
+                        },
                     ) { req ->
                         memberAndPlanService.createMemberInTx(staff.staffId, req)
                     }
@@ -219,6 +241,37 @@ fun Route.registerSlice1Routes(
                     ) { req ->
                         memberAndPlanService.updateMemberInTx(staff.staffId, staff.role, memberId, req)
                     }
+                }
+                post("/{id}/photo") {
+                    val staff = call.requireStaff()
+                    val memberId = call.parameters["id"]!!
+                    val contentType = call.request.contentType()
+                    val bytes = if (contentType.match(ContentType.Application.Json)) {
+                        val req = call.receive<UploadMemberPhotoRequest>()
+                        val cleaned = req.base64Data.substringAfter("base64,", req.base64Data).trim()
+                        runCatching { Base64.getDecoder().decode(cleaned) }.getOrElse {
+                            throw AppException(
+                                status = HttpStatusCode.BadRequest,
+                                code = "INVALID_BASE64_IMAGE",
+                                messageFa = "داده تصویر Base64 نامعتبر است.",
+                            )
+                        }
+                    } else {
+                        call.receive<ByteArray>()
+                    }
+                    val updated = withContext(Dispatchers.IO) {
+                        memberPhotoService.uploadPhoto(staff.staffId, memberId, bytes)
+                    }
+                    call.respond(HttpStatusCode.OK, updated)
+                }
+                get("/{id}/photo") {
+                    call.requireStaff()
+                    val memberId = call.parameters["id"]!!
+                    val (bytes, contentType) = withContext(Dispatchers.IO) {
+                        memberPhotoService.loadPhoto(memberId)
+                    }
+                    call.response.header(HttpHeaders.CacheControl, "private, max-age=3600")
+                    call.respondBytes(bytes = bytes, contentType = contentType, status = HttpStatusCode.OK)
                 }
             }
 
@@ -261,6 +314,14 @@ fun Route.registerSlice1Routes(
                         call = call,
                         staffId = staff.staffId,
                         successStatus = HttpStatusCode.Created,
+                        afterCommit = { res ->
+                            smsService.notifyPaymentReceipt(
+                                memberId = res.subscription.memberId,
+                                amountToman = res.invoice.totalPayableToman,
+                                description = res.subscription.planTitleSnapshot,
+                                staffId = staff.staffId,
+                            )
+                        },
                     ) { req ->
                         subscriptionService.createSubscriptionInTx(staff.staffId, req)
                     }

@@ -38,7 +38,13 @@ import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.Product
 import com.gympro.domain.model.ShiftStatus
 import com.gympro.domain.model.StaffRole
+import com.gympro.domain.model.WalletLedgerEntry
+import com.gympro.domain.model.WalletLedgerEntryType
 import com.gympro.server.config.ServerConfig
+import com.gympro.server.db.AuditLogsTable
+import com.gympro.server.db.DatabaseHandle
+import com.gympro.server.db.ShiftsTable
+import com.gympro.server.service.AuditService
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -59,6 +65,14 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.test.Test
@@ -399,6 +413,260 @@ class FinancialUpgradesV120Test {
             header(HttpHeaders.Authorization, "Bearer $ownerToken")
         }.body<ShiftDetailDto>()
         assertEquals(0L, shiftAfterVoid.shift.expectedCardToman)
+    }
+
+    @Test
+    fun `voiding partially settled credit refunds cash and wallet settlements to the wallet`() = creditVoidScenario {
+        val invoice = creditSale()
+        settle(20_000L, PaymentChannel.CASH)
+        settle(10_000L, PaymentChannel.WALLET_DEDUCT)
+        assertBalances(debtToman = 20_000L, walletToman = initialWalletToman - 10_000L)
+        val cashBeforeVoid = cashLedger(initialShiftId)
+        assertTrue(cashBeforeVoid.any {
+            it.entryType == CashLedgerEntryType.DEBT_SETTLEMENT_CASH_IN && it.signedAmountToman == 20_000L
+        })
+
+        void(invoice)
+        assertBalances(debtToman = 0L, walletToman = initialWalletToman - 10_000L + 30_000L)
+        assertEquals(-20_000L, reversals(invoice).single().signedAmountToman)
+        assertEquals(0L, reversals(invoice).single().resultingDebtToman)
+        val refund = refunds(invoice).single()
+        assertEquals(30_000L, refund.signedAmountToman)
+        assertEquals(initialWalletToman + 20_000L, refund.resultingBalanceToman)
+        assertEquals(cashBeforeVoid, cashLedger(initialShiftId))
+        val current = get<ShiftDetailDto>("/api/v1/shifts/current")
+        assertEquals(120_000L, current.liveExpectedCashToman)
+        assertEquals(120_000L, current.shift.expectedCashToman)
+        assertVoidAudit(invoice, unpaidToman = 20_000L, settledToman = 30_000L)
+    }
+
+    @Test
+    fun `voiding fully settled credit refunds the full amount without a debt reversal`() = creditVoidScenario {
+        val invoice = creditSale()
+        settle(50_000L, PaymentChannel.POS_CARD)
+        assertBalances(debtToman = 0L, walletToman = initialWalletToman)
+
+        void(invoice)
+        assertBalances(debtToman = 0L, walletToman = initialWalletToman + 50_000L)
+        assertTrue(reversals(invoice).isEmpty())
+        assertEquals(50_000L, refunds(invoice).single().signedAmountToman)
+        assertEquals(50_000L, get<ShiftDetailDto>("/api/v1/shifts/current").shift.expectedCardToman)
+        assertVoidAudit(invoice, unpaidToman = 0L, settledToman = 50_000L)
+    }
+
+    @Test
+    fun `voiding unsettled credit reverses the full debt without a wallet refund`() = creditVoidScenario {
+        val invoice = creditSale()
+        assertBalances(debtToman = 50_000L, walletToman = initialWalletToman)
+
+        void(invoice)
+        assertBalances(debtToman = 0L, walletToman = initialWalletToman)
+        assertEquals(-50_000L, reversals(invoice).single().signedAmountToman)
+        assertTrue(refunds(invoice).isEmpty())
+        assertVoidAudit(invoice, unpaidToman = 50_000L, settledToman = 0L)
+    }
+
+    @Test
+    fun `FIFO separates two invoices and mixed credit void preserves closed shift settlements`() = creditVoidScenario {
+        val olderMixed = creditSale(walletToman = 10_000L)
+        val newerUnsettled = creditSale()
+        settle(20_000L, PaymentChannel.CASH)
+        settle(10_000L, PaymentChannel.POS_CARD)
+        assertBalances(debtToman = 70_000L, walletToman = initialWalletToman - 10_000L)
+
+        val closed = post(
+            "/api/v1/shifts/$initialShiftId/close",
+            CloseShiftRequest(actualCountedCashToman = 120_000L, actualCardToman = 10_000L),
+            HttpStatusCode.OK,
+        ).body<ShiftDetailDto>()
+        assertEquals(120_000L, closed.shift.expectedCashToman)
+        assertEquals(10_000L, closed.shift.expectedCardToman)
+        val closedCashLedger = cashLedger(initialShiftId)
+        post("/api/v1/shifts/open", OpenShiftRequest("شیفت جدید", 70_000L))
+
+        // Total member debt is 70k, but only 20k belongs to the older invoice.
+        void(olderMixed)
+        assertBalances(debtToman = 50_000L, walletToman = initialWalletToman + 30_000L)
+        assertEquals(-20_000L, reversals(olderMixed).single().signedAmountToman)
+        assertEquals(50_000L, reversals(olderMixed).single().resultingDebtToman)
+        assertEquals(
+            listOf(10_000L to initialWalletToman, 30_000L to (initialWalletToman + 30_000L)),
+            refunds(olderMixed).sortedBy { it.createdAtMs }.map { it.signedAmountToman to it.resultingBalanceToman },
+        )
+
+        void(newerUnsettled)
+        assertBalances(debtToman = 0L, walletToman = initialWalletToman + 30_000L)
+        assertEquals(-50_000L, reversals(newerUnsettled).single().signedAmountToman)
+        assertTrue(refunds(newerUnsettled).isEmpty())
+        assertEquals(closedCashLedger, cashLedger(initialShiftId))
+        val persistedClosedTotals = transaction(database) {
+            ShiftsTable.selectAll().where { ShiftsTable.id eq initialShiftId }.single().let {
+                it[ShiftsTable.expectedCashToman] to it[ShiftsTable.expectedCardToman]
+            }
+        }
+        assertEquals(120_000L to 10_000L, persistedClosedTotals)
+        assertEquals(70_000L, get<ShiftDetailDto>("/api/v1/shifts/current").liveExpectedCashToman)
+        assertVoidAudit(olderMixed, unpaidToman = 20_000L, settledToman = 30_000L)
+        assertVoidAudit(newerUnsettled, unpaidToman = 50_000L, settledToman = 0L)
+    }
+
+    @Test
+    fun `outstanding debt spans members and report windows while voided credit is excluded`() = creditVoidScenario {
+        creditSale()
+        settle(20_000L, PaymentChannel.BANK_TRANSFER)
+
+        val secondMember = post(
+            "/api/v1/members",
+            CreateMemberRequest("عضو دوم گزارش", "09125556678", creditDebtLimitToman = 500_000L),
+        ).body<MemberDetailDto>().member
+        creditSale(forMemberId = secondMember.id)
+        val voidedInvoice = creditSale()
+        void(voidedInvoice)
+        assertBalances(debtToman = 30_000L, walletToman = initialWalletToman)
+        assertEquals(50_000L, get<MemberDetailDto>("/api/v1/members/${secondMember.id}").member.debtBalanceToman)
+
+        val reportPath = "/api/v1/reports/financial-summary"
+        val current = get<FinancialSummaryReportDto>(reportPath)
+        assertEquals(100_000L, current.debtChargedToman)
+        assertEquals(20_000L, current.debtSettledToman)
+        assertEquals(1, current.voidedInvoiceCount)
+        assertEquals(80_000L, current.totalOutstandingDebtToman)
+
+        val futureStartMs = System.currentTimeMillis() + 86_400_000L
+        val futureEndMs = futureStartMs + 86_400_000L
+        val futureQuery = "fromMs=$futureStartMs&toMs=$futureEndMs"
+        val future = get<FinancialSummaryReportDto>("$reportPath?$futureQuery")
+        assertEquals(0L, future.debtChargedToman)
+        assertEquals(0L, future.debtSettledToman)
+        assertEquals(80_000L, future.totalOutstandingDebtToman)
+
+        val csv = get<String>("/api/v1/reports/export/financial.csv?$futureQuery")
+        assertTrue(csv.lineSequence().any { it == "خلاصه مالی,کل مانده بدهی فعلی اعضا (تومان),80000,," })
+    }
+
+    private fun creditVoidScenario(block: suspend CreditVoidFixture.() -> Unit) = testApplication {
+        var handle: DatabaseHandle? = null
+        application { handle = gymProModule(tempConfig()) }
+        val client = jsonClient()
+        val token = client.login("owner", "OwnerPassword123").accessToken
+        CreditVoidFixture(client, token, checkNotNull(handle).database).apply { start() }.block()
+    }
+
+    private class CreditVoidFixture(
+        private val client: HttpClient,
+        private val token: String,
+        val database: Database,
+    ) {
+        val initialWalletToman = 40_000L
+        private lateinit var memberId: String
+        private lateinit var productId: String
+        lateinit var initialShiftId: String
+            private set
+
+        suspend fun start() {
+            initialShiftId = post("/api/v1/shifts/open", OpenShiftRequest("شیفت تسویه", 100_000L))
+                .body<ShiftDetailDto>().shift.id
+            memberId = post(
+                "/api/v1/members",
+                CreateMemberRequest("عضو تسویه", "09125556677", creditDebtLimitToman = 500_000L),
+            ).body<MemberDetailDto>().member.id
+            post(
+                "/api/v1/members/$memberId/wallet-topup",
+                WalletTopUpRequest(amountToman = initialWalletToman, paymentChannel = PaymentChannel.BANK_TRANSFER),
+            )
+            productId = post(
+                "/api/v1/products",
+                CreateProductRequest(
+                    sku = "CREDIT-01",
+                    name = "نوشیدنی",
+                    category = "DRINK",
+                    salePriceToman = 10_000L,
+                    initialStockQty = 20,
+                    initialUnitCostToman = 5_000L,
+                ),
+            ).body<Product>().id
+            assertBalances(debtToman = 0L, walletToman = initialWalletToman)
+        }
+
+        suspend fun creditSale(walletToman: Long = 0L, forMemberId: String = memberId): Invoice {
+            val creditToman = 50_000L
+            val payments = buildList {
+                add(PaymentSplitDto(PaymentChannel.CREDIT_DEBT, creditToman))
+                if (walletToman > 0L) add(PaymentSplitDto(PaymentChannel.WALLET_DEDUCT, walletToman))
+            }
+            return post(
+                "/api/v1/pos/checkout",
+                PosCheckoutRequest(
+                    memberId = forMemberId,
+                    items = listOf(PosCheckoutItemRequest(productId, ((creditToman + walletToman) / 10_000L).toInt())),
+                    payments = payments,
+                ),
+            ).body()
+        }
+
+        suspend fun settle(amountToman: Long, channel: PaymentChannel) {
+            post("/api/v1/members/$memberId/debt-settlement", DebtSettlementRequest(amountToman, channel))
+        }
+
+        suspend fun void(invoice: Invoice) {
+            val voided = post(
+                "/api/v1/invoices/${invoice.id}/void", VoidInvoiceRequest("دلیل \"تست\""), HttpStatusCode.OK,
+            ).body<Invoice>()
+            assertEquals(InvoiceStatus.VOIDED, voided.status)
+        }
+
+        suspend fun assertBalances(debtToman: Long, walletToman: Long) {
+            val member = get<MemberDetailDto>("/api/v1/members/$memberId").member
+            assertEquals(debtToman, member.debtBalanceToman)
+            assertEquals(walletToman, member.walletBalanceToman)
+            assertEquals(debtToman, debtLedger().sumOf { it.signedAmountToman })
+            assertEquals(walletToman, walletLedger().sumOf { it.signedAmountToman })
+        }
+
+        suspend fun reversals(invoice: Invoice): List<DebtLedgerEntry> = debtLedger().filter {
+            it.entryType == DebtLedgerEntryType.VOID_REVERSAL && it.referenceInvoiceId == invoice.id
+        }
+
+        suspend fun refunds(invoice: Invoice): List<WalletLedgerEntry> = walletLedger().filter {
+            it.entryType == WalletLedgerEntryType.REFUND && it.referenceInvoiceId == invoice.id
+        }
+
+        suspend fun cashLedger(shiftId: String): List<CashLedgerEntry> =
+            get<PagedResponse<CashLedgerEntry>>("/api/v1/shifts/$shiftId/cash-ledger").items
+
+        fun assertVoidAudit(invoice: Invoice, unpaidToman: Long, settledToman: Long) {
+            val row = transaction(database) {
+                AuditLogsTable.selectAll().where {
+                    (AuditLogsTable.entityId eq invoice.id) and (AuditLogsTable.actionType eq "INVOICE_VOIDED")
+                }.single()
+            }
+            val metadata = Json.parseToJsonElement(row[AuditLogsTable.metadataJson]).jsonObject
+            assertEquals(unpaidToman, metadata.getValue("unpaidDebtReversedToman").jsonPrimitive.long)
+            assertEquals(settledToman, metadata.getValue("settledCreditRefundedToWalletToman").jsonPrimitive.long)
+            assertTrue(row[AuditLogsTable.description].contains("برگشت بدهی پرداخت‌نشده: $unpaidToman تومان"))
+            assertTrue(row[AuditLogsTable.description].contains("بازگشت مبلغ تسویه‌شده به کیف پول: $settledToman تومان"))
+            val verification = AuditService.verifyChain(database)
+            assertTrue(verification.valid, verification.message)
+        }
+
+        private suspend fun debtLedger(): List<DebtLedgerEntry> =
+            get<PagedResponse<DebtLedgerEntry>>("/api/v1/members/$memberId/debt-ledger").items
+
+        private suspend fun walletLedger(): List<WalletLedgerEntry> =
+            get<PagedResponse<WalletLedgerEntry>>("/api/v1/members/$memberId/wallet-ledger").items
+
+        suspend inline fun <reified Request : Any> post(
+            path: String, request: Request, status: HttpStatusCode = HttpStatusCode.Created,
+        ) = client.post(path) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", UUID.randomUUID().toString())
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.also { assertEquals(status, it.status, it.bodyAsText()) }
+
+        suspend inline fun <reified Response> get(path: String): Response =
+            client.get(path) { header(HttpHeaders.Authorization, "Bearer $token") }
+                .also { assertEquals(HttpStatusCode.OK, it.status, it.bodyAsText()) }.body()
     }
 
     @Test

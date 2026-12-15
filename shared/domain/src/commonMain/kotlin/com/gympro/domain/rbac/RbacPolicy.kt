@@ -26,6 +26,9 @@ enum class Permission {
     MANAGE_MEMBER_BASIC,
     SELL_SUBSCRIPTION_AND_POS,
     PERFORM_CHECKIN_AND_FREEZE,
+    VIEW_RETENTION_RADAR,
+    SEND_SMS_REMINDER,
+    VIEW_SMS_LOGS,
     PIN_QUICK_SWITCH,
 }
 
@@ -36,6 +39,8 @@ object RbacPolicy {
         Permission.MANAGE_MEMBER_BASIC,
         Permission.SELL_SUBSCRIPTION_AND_POS,
         Permission.PERFORM_CHECKIN_AND_FREEZE,
+        Permission.VIEW_RETENTION_RADAR,
+        Permission.SEND_SMS_REMINDER,
         Permission.PIN_QUICK_SWITCH,
     )
 
@@ -47,6 +52,7 @@ object RbacPolicy {
         Permission.VIEW_FINANCIAL_REPORTS,
         Permission.VIEW_SYSTEM_HEALTH,
         Permission.VIEW_PAST_SHIFTS,
+        Permission.VIEW_SMS_LOGS,
         Permission.MANAGE_PLANS,
         Permission.MANAGE_PRODUCTS,
         Permission.ADJUST_INVENTORY,

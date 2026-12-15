@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.nio.file.Files
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +32,7 @@ class ServerConfigTest {
             seedEnabled = seedEnabled,
             seedOwnerPassword = seedOwnerPassword,
             backupDir = tempDir.resolve("backups").toFile().absolutePath,
+            backupEncryptionKey = "test-production-backup-key-for-regression-tests!",
             enableBackupScheduler = false,
             corsAllowedOrigins = corsAllowedOrigins,
         )
@@ -102,6 +104,7 @@ class ServerConfigTest {
         val weakSeedConfig = ServerConfig(
             env = "production",
             jwtSecret = "a-very-strong-production-secret-key-32chars!",
+            backupEncryptionKey = "test-production-backup-key-for-regression-tests!",
             seedEnabled = true,
             seedOwnerPassword = ServerConfig.DEV_DEFAULT_SEED_OWNER_PASSWORD,
         )
@@ -143,12 +146,36 @@ class ServerConfigTest {
     }
 
     @Test
-    fun `backup retention defaults to 30 and clamps non-positive values via BackupService`() {
+    fun `production requires a strong backup key even with scheduling off and plaintext opted in`() {
+        val config = tempProdConfig().copy(allowPlaintextBackup = true)
+        val shortEncoded = Base64.getEncoder().encodeToString(ByteArray(31) { it.toByte() })
+        for (weakKey in listOf(null, "   ", "weak", shortEncoded, shortEncoded.trimEnd('='), "a1".repeat(31))) {
+            val failure = assertFailsWith<IllegalStateException> {
+                config.copy(backupEncryptionKey = weakKey).validateForStartup()
+            }
+            assertTrue(failure.message.orEmpty().contains("GYM_BACKUP_ENCRYPTION_KEY"))
+        }
+
+        val encoded = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
+        for (validKey in listOf(encoded, encoded.trimEnd('='), "0123456789abcdef".repeat(4), "a passphrase with at least 32 characters")) {
+            config.copy(backupEncryptionKey = validKey).validateForStartup()
+        }
+    }
+
+    @Test
+    fun `backup retention defaults to 30 and sms media defaults are offline safe`() {
         val defaultCfg = ServerConfig()
         assertEquals(30, defaultCfg.backupRetentionDays)
+        assertTrue(defaultCfg.enableBackupScheduler)
+        assertEquals(24, defaultCfg.backupIntervalHours)
         assertNull(defaultCfg.backupEncryptionKey)
         assertNull(defaultCfg.backupOffsiteDir)
         assertEquals("./logs", defaultCfg.logDir)
+        assertEquals("./media", defaultCfg.mediaDir)
+        assertEquals("MOCK", defaultCfg.smsProvider)
+        assertEquals(150L, defaultCfg.smsUnitCostToman)
+        assertNull(defaultCfg.smsApiKey)
+        assertNull(defaultCfg.smsSenderLine)
     }
 
     @Test

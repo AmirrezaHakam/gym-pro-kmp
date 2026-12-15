@@ -3,6 +3,7 @@ package com.gympro.app.ui.format
 import com.gympro.data.remote.ApiException
 import com.gympro.data.remote.SocketConnectionState
 import com.gympro.domain.calendar.JalaliCalendar
+import com.gympro.domain.dto.ChurnRiskReason
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntryType
 import com.gympro.domain.model.DebtLedgerEntryType
@@ -15,6 +16,9 @@ import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.ShiftStatus
+import com.gympro.domain.model.SmsProviderType
+import com.gympro.domain.model.SmsSendStatus
+import com.gympro.domain.model.SmsTemplateType
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionStatus
@@ -215,6 +219,32 @@ fun SocketConnectionState.labelFa(): String = when (this) {
     SocketConnectionState.CONNECTING -> "در حال اتصال..."
     SocketConnectionState.RECONNECTING -> "اتصال مجدد..."
     SocketConnectionState.DISCONNECTED -> "قطع"
+}
+
+fun ChurnRiskReason.labelFa(): String = when (this) {
+    ChurnRiskReason.INACTIVE_10_DAYS -> "عدم حضور ۱۰+ روز"
+    ChurnRiskReason.EXPIRING_NO_RENEWAL -> "انقضای نزدیک بدون تمدید"
+}
+
+fun SmsProviderType.labelFa(): String = when (this) {
+    SmsProviderType.MOCK -> "آزمایشی (آفلاین / Mock)"
+    SmsProviderType.KAVENEGAR -> "کاوه‌نگار"
+    SmsProviderType.MELIPAYAMAK -> "ملی‌پیامک"
+    SmsProviderType.FARAZSMS -> "فرازاس‌ام‌اس"
+}
+
+fun SmsTemplateType.labelFa(): String = when (this) {
+    SmsTemplateType.WELCOME -> "خوشامدگویی"
+    SmsTemplateType.PAYMENT_RECEIPT -> "رسید پرداخت"
+    SmsTemplateType.EXPIRY_REMINDER -> "یادآوری تمدید / بازگشت"
+    SmsTemplateType.DEBT_SETTLEMENT -> "رسید تسویه بدهی"
+    SmsTemplateType.CUSTOM -> "پیام سفارشی"
+}
+
+fun SmsSendStatus.labelFa(): String = when (this) {
+    SmsSendStatus.SENT -> "ارسال‌شده"
+    SmsSendStatus.MOCK_SENT -> "ثبت‌شده (آفلاین)"
+    SmsSendStatus.FAILED -> "ناموفق"
 }
 
 fun Throwable.toUserMessageFa(): String = when (this) {

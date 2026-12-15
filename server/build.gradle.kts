@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.gympro.server"
-version = "1.3.0"
+version = "1.4.0"
 
 application {
     mainClass.set("com.gympro.server.ApplicationKt")

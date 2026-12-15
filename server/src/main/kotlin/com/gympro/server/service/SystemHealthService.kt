@@ -3,6 +3,7 @@ package com.gympro.server.service
 import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.DatabaseHandle
+import com.gympro.server.db.sqliteFilePath
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import java.io.File
 import java.io.RandomAccessFile
@@ -68,15 +69,11 @@ class SystemHealthService(
     }
 
     private fun resolveDbMetrics(): Pair<Long, Long> {
-        val url = config.dbUrl
-        if (!url.startsWith("jdbc:sqlite:") || url.contains(":memory:")) {
-            return 0L to resolveFreeBytes(File("."))
-        }
-        val filePath = url.removePrefix("jdbc:sqlite:").substringBefore("?")
-        val dbFile = File(filePath)
-        val sizeBytes = dbFile.takeIf { it.isFile }?.length() ?: 0L
-        val freeBytes = resolveFreeBytes(dbFile)
-        return sizeBytes to freeBytes
+        val dbFile = sqliteFilePath(config.dbUrl)?.toFile()
+            ?: return 0L to resolveFreeBytes(File("."))
+        val files = listOf(dbFile, File("${dbFile.path}-wal"), File("${dbFile.path}-shm"))
+        val sizeBytes = files.sumOf { file -> if (file.isFile) file.length() else 0L }
+        return sizeBytes to resolveFreeBytes(dbFile)
     }
 
     private fun resolveFreeBytes(path: File): Long {

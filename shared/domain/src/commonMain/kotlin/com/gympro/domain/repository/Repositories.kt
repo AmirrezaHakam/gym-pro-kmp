@@ -2,9 +2,11 @@ package com.gympro.domain.repository
 
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
+import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.BackupVerifyResponse
 import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
@@ -27,8 +29,10 @@ import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.PagedResponse
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
+import com.gympro.domain.dto.SendReminderRequest
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.ShiftSummaryDto
+import com.gympro.domain.dto.SmsLogsPageDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
@@ -48,8 +52,10 @@ import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.Locker
+import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
+import com.gympro.domain.model.SmsLog
 import com.gympro.domain.model.WalletLedgerEntry
 import kotlinx.coroutines.flow.Flow
 
@@ -71,6 +77,8 @@ interface MemberRepository {
     suspend fun getWalletLedger(memberId: String, page: Int = 1, pageSize: Int = 30): Result<PagedResponse<WalletLedgerEntry>>
     suspend fun settleDebt(memberId: String, request: DebtSettlementRequest, idempotencyKey: String): Result<DebtSettlementResponse>
     suspend fun getDebtLedger(memberId: String, page: Int = 1, pageSize: Int = 30): Result<PagedResponse<DebtLedgerEntry>>
+    suspend fun uploadMemberPhoto(memberId: String, imageBytes: ByteArray, contentType: String): Result<Member>
+    suspend fun getMemberPhotoBytes(memberId: String): Result<ByteArray?>
 }
 
 interface SubscriptionRepository {
@@ -147,6 +155,7 @@ interface AuditRepository {
 
 interface AdminRepository {
     suspend fun triggerBackup(idempotencyKey: String): Result<BackupResponse>
+    suspend fun verifyLatestBackup(): Result<BackupVerifyResponse>
     suspend fun getSystemHealth(): Result<SystemHealthDto>
 }
 
@@ -154,4 +163,10 @@ interface ReportRepository {
     suspend fun getFinancialSummary(fromMs: Long? = null, toMs: Long? = null): Result<FinancialSummaryReportDto>
     suspend fun exportFinancialCsv(fromMs: Long? = null, toMs: Long? = null): Result<String>
     suspend fun exportInvoicesCsv(fromMs: Long? = null, toMs: Long? = null): Result<String>
+}
+
+interface RetentionSmsRepository {
+    suspend fun getAtRiskMembers(): Result<List<AtRiskMemberDto>>
+    suspend fun sendReminder(request: SendReminderRequest, idempotencyKey: String): Result<SmsLog>
+    suspend fun listSmsLogs(page: Int = 1, pageSize: Int = 30): Result<SmsLogsPageDto>
 }

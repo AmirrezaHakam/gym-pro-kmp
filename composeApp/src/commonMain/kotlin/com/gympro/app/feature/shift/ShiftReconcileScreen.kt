@@ -754,8 +754,9 @@ private fun FinancialReportsTab(
                         ReportMetricRow("بهای تمام‌شده کالای فروخته‌شده (COGS)", summary.posCogsToman.formatToman())
                         ReportMetricRow("سود ناخالص بوفه", summary.posGrossProfitToman.formatToman(), color = GymColors.EmeraldFg)
                         ReportMetricRow("شارژ کیف پول", summary.walletTopUpToman.formatToman())
-                        ReportMetricRow("نسیه ثبت‌شده", summary.debtChargedToman.formatToman(), color = GymColors.AmberFg)
-                        ReportMetricRow("بدهی تسویه‌شده", summary.debtSettledToman.formatToman(), color = GymColors.EmeraldFg)
+                        ReportMetricRow("نسیه ثبت‌شده در دوره", summary.debtChargedToman.formatToman(), color = GymColors.AmberFg)
+                        ReportMetricRow("بدهی تسویه‌شده در دوره", summary.debtSettledToman.formatToman(), color = GymColors.EmeraldFg)
+                        ReportMetricRow("کل مانده بدهی اعضا", summary.totalOutstandingDebtToman.formatToman(), bold = true)
                         ReportMetricRow("مجموع هزینه‌ها", summary.totalExpensesToman.formatToman(), color = GymColors.RedFg)
                         HorizontalDivider()
                         ReportMetricRow(

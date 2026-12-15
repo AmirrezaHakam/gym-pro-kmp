@@ -63,6 +63,8 @@ import com.gympro.app.ui.components.EmptyStateView
 import com.gympro.app.ui.components.InlineMessageBanner
 import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.LoadingStateView
+import com.gympro.app.ui.components.MemberAvatar
+import com.gympro.app.ui.components.MemberPhotoStore
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.components.subscriptionStatusColors
 import com.gympro.app.ui.format.formatFa
@@ -118,6 +120,7 @@ fun CheckInScreen(
                     MemberSearchPane(
                         state = state,
                         nowMs = nowMs,
+                        photoStore = viewModel.photoStore,
                         activeCheckInByMemberId = activeCheckInByMemberId,
                         onSearchChange = viewModel::onSearchQueryChange,
                         onSearchSubmit = viewModel::submitSearchEnter,
@@ -127,6 +130,7 @@ fun CheckInScreen(
                     )
                     ActiveCheckInsPane(
                         state = state,
+                        photoStore = viewModel.photoStore,
                         canVoid = canVoid,
                         onCheckOut = viewModel::checkOut,
                         onVoid = viewModel::openVoidDialog,
@@ -164,6 +168,7 @@ fun CheckInScreen(
                         items(state.activeCheckIns, key = { it.checkIn.id }) { item ->
                             ActiveCheckInCard(
                                 item = item,
+                                photoStore = viewModel.photoStore,
                                 canVoid = canVoid,
                                 isSubmitting = state.isSubmitting,
                                 onCheckOut = { viewModel.checkOut(item.checkIn.id) },
@@ -191,6 +196,7 @@ fun CheckInScreen(
                             MemberCheckInRow(
                                 summary = summary,
                                 nowMs = nowMs,
+                                photoStore = viewModel.photoStore,
                                 isCompact = isCompact,
                                 activeCheckIn = activeCheckInByMemberId[summary.member.id],
                                 onCheckInClick = { viewModel.openCheckInDialog(summary) },
@@ -206,6 +212,7 @@ fun CheckInScreen(
         CheckInDialog(
             state = state,
             nowMs = nowMs,
+            photoStore = viewModel.photoStore,
             availableLockers = viewModel.availableLockers(),
             onDismiss = viewModel::dismissCheckInDialog,
             onSelectSubscription = viewModel::onSelectSubscription,
@@ -281,6 +288,7 @@ private fun SearchHeader(
 private fun MemberSearchPane(
     state: CheckInUiState,
     nowMs: Long,
+    photoStore: MemberPhotoStore?,
     activeCheckInByMemberId: Map<String, ActiveCheckInDto>,
     onSearchChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
@@ -316,6 +324,7 @@ private fun MemberSearchPane(
                         MemberCheckInRow(
                             summary = summary,
                             nowMs = nowMs,
+                            photoStore = photoStore,
                             isCompact = false,
                             activeCheckIn = activeCheckInByMemberId[summary.member.id],
                             onCheckInClick = { onCheckInClick(summary) },
@@ -330,6 +339,7 @@ private fun MemberSearchPane(
 @Composable
 private fun ActiveCheckInsPane(
     state: CheckInUiState,
+    photoStore: MemberPhotoStore?,
     canVoid: Boolean,
     onCheckOut: (String) -> Unit,
     onVoid: (ActiveCheckInDto) -> Unit,
@@ -371,6 +381,7 @@ private fun ActiveCheckInsPane(
                     items(state.activeCheckIns, key = { it.checkIn.id }) { item ->
                         ActiveCheckInCard(
                             item = item,
+                            photoStore = photoStore,
                             canVoid = canVoid,
                             isSubmitting = state.isSubmitting,
                             onCheckOut = { onCheckOut(item.checkIn.id) },
@@ -388,6 +399,7 @@ private fun ActiveCheckInsPane(
 private fun MemberCheckInRow(
     summary: MemberSummaryDto,
     nowMs: Long,
+    photoStore: MemberPhotoStore?,
     isCompact: Boolean,
     activeCheckIn: ActiveCheckInDto?,
     onCheckInClick: () -> Unit,
@@ -404,8 +416,15 @@ private fun MemberCheckInRow(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                MemberAvatar(
+                    memberId = summary.member.id,
+                    fullName = summary.member.fullName,
+                    hasPhoto = summary.member.hasPhoto,
+                    photoStore = photoStore,
+                    size = 44.dp,
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +473,6 @@ private fun MemberCheckInRow(
                 }
 
                 if (!isCompact) {
-                    Spacer(Modifier.width(8.dp))
                     MemberCheckInActionControl(
                         activeCheckIn = activeCheckIn,
                         memberActive = summary.member.isActive,
@@ -517,6 +535,7 @@ private fun MemberCheckInActionControl(
 @Composable
 private fun ActiveCheckInCard(
     item: ActiveCheckInDto,
+    photoStore: MemberPhotoStore?,
     canVoid: Boolean,
     isSubmitting: Boolean,
     onCheckOut: () -> Unit,
@@ -529,9 +548,16 @@ private fun ActiveCheckInCard(
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                MemberAvatar(
+                    memberId = item.checkIn.memberId,
+                    fullName = item.memberName,
+                    hasPhoto = item.hasPhoto,
+                    photoStore = photoStore,
+                    size = 42.dp,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(item.memberName, style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -592,6 +618,7 @@ private fun ActiveCheckInCard(
 private fun CheckInDialog(
     state: CheckInUiState,
     nowMs: Long,
+    photoStore: MemberPhotoStore?,
     availableLockers: List<Locker>,
     onDismiss: () -> Unit,
     onSelectSubscription: (String) -> Unit,
@@ -611,6 +638,33 @@ private fun CheckInDialog(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MemberAvatar(
+                            memberId = detail.member.id,
+                            fullName = detail.member.fullName,
+                            hasPhoto = detail.member.hasPhoto,
+                            photoStore = photoStore,
+                            size = 88.dp,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(detail.member.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${detail.member.memberCode.toPersianDigits()} • ${detail.member.mobile.toPersianDigits()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            StatusBadge(
+                                text = if (detail.member.hasPhoto) "تصویر ثبت شده (تطبیق چهره)" else "بدون تصویر",
+                                backgroundColor = if (detail.member.hasPhoto) GymColors.EmeraldBg else GymColors.SlateBg,
+                                contentColor = if (detail.member.hasPhoto) GymColors.EmeraldFg else GymColors.SlateFg,
+                            )
+                        }
+                    }
+                    HorizontalDivider()
                     Text("انتخاب اشتراک:", style = MaterialTheme.typography.labelLarge)
                     if (detail.subscriptions.isEmpty()) {
                         Text("این عضو هیچ اشتراکی ندارد.", color = GymColors.RedFg)

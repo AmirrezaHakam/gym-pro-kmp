@@ -8,11 +8,13 @@ import com.gympro.app.feature.pos.PosViewModel
 import com.gympro.app.feature.settings.SettingsViewModel
 import com.gympro.app.feature.shell.AppShellViewModel
 import com.gympro.app.feature.shift.ShiftViewModel
+import com.gympro.app.ui.components.MemberPhotoStore
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 fun appModule(): Module = module {
+    single { MemberPhotoStore(memberRepository = get()) }
     viewModel { AuthViewModel(authRepository = get(), appConfigStore = get()) }
     viewModel {
         AppShellViewModel(
@@ -26,10 +28,24 @@ fun appModule(): Module = module {
             dashboardRepository = get(),
             liveMetricsSocketClient = get(),
             sessionManager = get(),
+            retentionSmsRepository = get(),
         )
     }
-    viewModel { CheckInViewModel(checkInRepository = get(), memberRepository = get()) }
-    viewModel { MembersViewModel(memberRepository = get(), subscriptionRepository = get()) }
+    viewModel {
+        CheckInViewModel(
+            checkInRepository = get(),
+            memberRepository = get(),
+            photoStore = get(),
+        )
+    }
+    viewModel {
+        MembersViewModel(
+            memberRepository = get(),
+            subscriptionRepository = get(),
+            retentionSmsRepository = get(),
+            photoStore = get(),
+        )
+    }
     viewModel {
         PosViewModel(
             productRepository = get(),
@@ -54,6 +70,7 @@ fun appModule(): Module = module {
             auditRepository = get(),
             adminRepository = get(),
             appConfigStore = get(),
+            retentionSmsRepository = get(),
         )
     }
 }

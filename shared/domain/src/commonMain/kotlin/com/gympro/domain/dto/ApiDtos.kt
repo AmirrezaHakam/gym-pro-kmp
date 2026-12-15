@@ -13,6 +13,9 @@ import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PaymentChannel
 import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.Shift
+import com.gympro.domain.model.SmsLog
+import com.gympro.domain.model.SmsProviderType
+import com.gympro.domain.model.SmsTemplateType
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionFreeze
@@ -255,6 +258,7 @@ data class CheckInResultDto(
     val subscription: Subscription,
     val locker: Locker? = null,
     val memberName: String,
+    val hasPhoto: Boolean = false,
 )
 
 @Serializable
@@ -265,6 +269,7 @@ data class ActiveCheckInDto(
     val lockerNumber: String? = null,
     val remainingSessions: Int? = null,
     val effectiveEndsAtMs: Long,
+    val hasPhoto: Boolean = false,
 )
 
 @Serializable
@@ -422,6 +427,7 @@ data class FinancialSummaryReportDto(
     val revenueByChannel: Map<PaymentChannel, Long> = emptyMap(),
     val expensesByCategory: Map<ExpenseCategory, Long> = emptyMap(),
     val generatedAtMs: Long,
+    val totalOutstandingDebtToman: Long = 0L,
 )
 
 @Serializable
@@ -482,6 +488,23 @@ data class DailyTrendPointDto(
 )
 
 @Serializable
+enum class ChurnRiskReason {
+    INACTIVE_10_DAYS,
+    EXPIRING_NO_RENEWAL,
+}
+
+@Serializable
+data class AtRiskMemberDto(
+    val memberId: String,
+    val memberName: String,
+    val memberMobile: String,
+    val reason: ChurnRiskReason,
+    val daysSinceLastCheckIn: Int? = null,
+    val daysUntilExpiry: Int? = null,
+    val lastReminderSentAtMs: Long? = null,
+)
+
+@Serializable
 data class OwnerDashboardDto(
     val snapshot: LiveMetricsSnapshotDto,
     val activeShift: ShiftDetailDto? = null,
@@ -496,7 +519,32 @@ data class OwnerDashboardDto(
     val lowStockProducts: List<LowStockProductDto> = emptyList(),
     val recentShiftAlerts: List<String> = emptyList(),
     val weeklyTrend: List<DailyTrendPointDto> = emptyList(),
+    val atRiskMembers: List<AtRiskMemberDto> = emptyList(),
     val generatedAtMs: Long,
+)
+
+@Serializable
+data class SendReminderRequest(
+    val memberId: String,
+    val templateType: SmsTemplateType = SmsTemplateType.EXPIRY_REMINDER,
+    val customMessage: String? = null,
+)
+
+@Serializable
+data class SmsLogsPageDto(
+    val items: List<SmsLog>,
+    val page: Int,
+    val pageSize: Int,
+    val totalCount: Long,
+    val totalCostToman: Long,
+    val sentCount: Long,
+    val activeProvider: SmsProviderType,
+)
+
+@Serializable
+data class UploadMemberPhotoRequest(
+    val base64Data: String,
+    val contentType: String = "image/jpeg",
 )
 
 @Serializable
@@ -513,6 +561,18 @@ data class BackupResponse(
     val sizeBytes: Long,
     val createdAtMs: Long,
     val encrypted: Boolean = false,
+)
+
+@Serializable
+data class BackupVerifyResponse(
+    val valid: Boolean,
+    val filename: String = "",
+    val encrypted: Boolean = false,
+    val sizeBytes: Long = 0L,
+    val integrityCheck: String = "",
+    val auditChainValid: Boolean = false,
+    val verifiedAtMs: Long = 0L,
+    val messageFa: String,
 )
 
 @Serializable

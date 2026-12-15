@@ -2,10 +2,14 @@ package com.gympro.app.feature.members
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.platform.MAX_MEMBER_PHOTO_BYTES
+import com.gympro.app.platform.pickImageFile
+import com.gympro.app.ui.components.MemberPhotoStore
 import com.gympro.app.ui.format.formatFa
 import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
+import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.DebtSettlementRequest
@@ -13,18 +17,21 @@ import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.PaymentSplitDto
+import com.gympro.domain.dto.SendReminderRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.model.DebtLedgerEntry
 import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.PaymentChannel
+import com.gympro.domain.model.SmsTemplateType
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
 import com.gympro.domain.repository.MemberRepository
+import com.gympro.domain.repository.RetentionSmsRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,11 +88,17 @@ data class MembersUiState(
     val settleDebtChannel: PaymentChannel = PaymentChannel.CASH,
     val settleDebtNoteInput: String = "",
     val settleDebtAmountError: String? = null,
+    // Tier 1: Photos & Churn Radar
+    val isUploadingPhoto: Boolean = false,
+    val atRiskMembers: List<AtRiskMemberDto> = emptyList(),
+    val sendingReminderMemberIds: Set<String> = emptySet(),
 )
 
 class MembersViewModel(
     private val memberRepository: MemberRepository,
     private val subscriptionRepository: SubscriptionRepository,
+    private val retentionSmsRepository: RetentionSmsRepository? = null,
+    val photoStore: MemberPhotoStore? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MembersUiState())
@@ -102,6 +115,110 @@ class MembersViewModel(
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(isLoadingList = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+        loadAtRiskMembers()
+    }
+
+    fun loadAtRiskMembers() {
+        val repo = retentionSmsRepository ?: return
+        viewModelScope.launch {
+            repo.getAtRiskMembers().onSuccess { list ->
+                _uiState.update { it.copy(atRiskMembers = list) }
+            }
+        }
+    }
+
+    fun uploadSelectedMemberPhoto() {
+        val state = _uiState.value
+        val member = state.selectedMemberDetail?.member ?: return
+        if (state.isUploadingPhoto || state.isSaving) return
+
+        viewModelScope.launch {
+            val picked = pickImageFile() ?: return@launch
+            if (picked.bytes.size > MAX_MEMBER_PHOTO_BYTES) {
+                val kb = (picked.bytes.size / 1024).coerceAtLeast(201)
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "حجم تصویر انتخاب‌شده (${kb.formatFa()} کیلوبایت) بیشتر از سقف مجاز ۲۰۰ کیلوبایت است.",
+                    )
+                }
+                return@launch
+            }
+            _uiState.update { it.copy(isUploadingPhoto = true, errorMessage = null, successMessage = null) }
+            memberRepository.uploadMemberPhoto(
+                memberId = member.id,
+                imageBytes = picked.bytes,
+                contentType = picked.contentType,
+            ).fold(
+                onSuccess = { updatedMember ->
+                    photoStore?.putPhotoBytes(member.id, picked.bytes)
+                    _uiState.update { cur ->
+                        val updatedDetail = cur.selectedMemberDetail?.let { detail ->
+                            if (detail.member.id == updatedMember.id) detail.copy(member = updatedMember) else detail
+                        }
+                        val updatedList = cur.members.map { sum ->
+                            if (sum.member.id == updatedMember.id) sum.copy(member = updatedMember) else sum
+                        }
+                        cur.copy(
+                            isUploadingPhoto = false,
+                            selectedMemberDetail = updatedDetail,
+                            members = updatedList,
+                            successMessage = "تصویر ${updatedMember.fullName} با موفقیت ذخیره شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isUploadingPhoto = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun sendRetentionReminder(member: AtRiskMemberDto) {
+        val repo = retentionSmsRepository ?: return
+        if (member.memberId in _uiState.value.sendingReminderMemberIds) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    sendingReminderMemberIds = it.sendingReminderMemberIds + member.memberId,
+                    errorMessage = null,
+                    successMessage = null,
+                )
+            }
+            repo.sendReminder(
+                request = SendReminderRequest(
+                    memberId = member.memberId,
+                    templateType = SmsTemplateType.EXPIRY_REMINDER,
+                ),
+                idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+            ).fold(
+                onSuccess = { smsLog ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            sendingReminderMemberIds = cur.sendingReminderMemberIds - member.memberId,
+                            atRiskMembers = cur.atRiskMembers.map { item ->
+                                if (item.memberId == member.memberId) {
+                                    item.copy(lastReminderSentAtMs = smsLog.createdAtMs)
+                                } else {
+                                    item
+                                }
+                            },
+                            successMessage = "پیام یادآوری برای ${member.memberName} ثبت شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            sendingReminderMemberIds = it.sendingReminderMemberIds - member.memberId,
+                            errorMessage = err.toUserMessageFa(),
+                        )
                     }
                 },
             )

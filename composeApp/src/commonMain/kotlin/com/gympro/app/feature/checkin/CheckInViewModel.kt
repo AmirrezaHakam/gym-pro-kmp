@@ -2,6 +2,7 @@ package com.gympro.app.feature.checkin
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gympro.app.ui.components.MemberPhotoStore
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.domain.dto.ActiveCheckInDto
@@ -43,6 +44,7 @@ data class CheckInUiState(
 class CheckInViewModel(
     private val checkInRepository: CheckInRepository,
     private val memberRepository: MemberRepository,
+    val photoStore: MemberPhotoStore? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CheckInUiState())

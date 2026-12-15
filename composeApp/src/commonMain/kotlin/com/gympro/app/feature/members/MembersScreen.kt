@@ -24,13 +24,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardMembership
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -45,12 +51,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -58,10 +68,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gympro.app.platform.buildWhatsAppUrl
+import com.gympro.app.platform.openExternalUrl
 import com.gympro.app.ui.components.EmptyStateView
 import com.gympro.app.ui.components.InlineMessageBanner
 import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.LoadingStateView
+import com.gympro.app.ui.components.MemberAvatar
+import com.gympro.app.ui.components.MemberPhotoStore
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.components.subscriptionStatusColors
 import com.gympro.app.ui.format.formatFa
@@ -73,6 +87,8 @@ import com.gympro.app.ui.format.labelFa
 import com.gympro.app.ui.format.subscriptionBadgeLabelFa
 import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.domain.dto.AtRiskMemberDto
+import com.gympro.domain.dto.ChurnRiskReason
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.model.DebtLedgerEntry
@@ -120,23 +136,28 @@ fun MembersScreen(
                     MemberListPane(
                         state = state,
                         nowMs = nowMs,
+                        photoStore = viewModel.photoStore,
                         onSearchChange = viewModel::onSearchQueryChange,
                         onSearchSubmit = viewModel::submitSearchEnter,
                         onAddMember = viewModel::openCreateMemberDialog,
                         onSelectMember = viewModel::selectMember,
+                        onSendReminder = viewModel::sendRetentionReminder,
                         modifier = Modifier.weight(0.42f).fillMaxHeight(),
                     )
                     MemberDetailPane(
                         detail = state.selectedMemberDetail,
                         walletLedger = state.walletLedger,
                         debtLedger = state.debtLedger,
+                        photoStore = viewModel.photoStore,
                         nowMs = nowMs,
                         isCompact = false,
                         isLoading = state.isLoadingDetail,
                         isSaving = state.isSaving,
+                        isUploadingPhoto = state.isUploadingPhoto,
                         showBack = false,
                         onBack = viewModel::clearSelectedMember,
                         onEditMember = { viewModel.openEditMemberDialog(it) },
+                        onUploadPhoto = viewModel::uploadSelectedMemberPhoto,
                         onSellSubscription = viewModel::openSellSubscriptionDialog,
                         onTopUpWallet = viewModel::openTopUpDialog,
                         onSettleDebt = viewModel::openSettleDebtDialog,
@@ -151,10 +172,12 @@ fun MembersScreen(
                     MemberListPane(
                         state = state,
                         nowMs = nowMs,
+                        photoStore = viewModel.photoStore,
                         onSearchChange = viewModel::onSearchQueryChange,
                         onSearchSubmit = viewModel::submitSearchEnter,
                         onAddMember = viewModel::openCreateMemberDialog,
                         onSelectMember = viewModel::selectMember,
+                        onSendReminder = viewModel::sendRetentionReminder,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -162,13 +185,16 @@ fun MembersScreen(
                         detail = detail,
                         walletLedger = state.walletLedger,
                         debtLedger = state.debtLedger,
+                        photoStore = viewModel.photoStore,
                         nowMs = nowMs,
                         isCompact = isCompact,
                         isLoading = state.isLoadingDetail,
                         isSaving = state.isSaving,
+                        isUploadingPhoto = state.isUploadingPhoto,
                         showBack = true,
                         onBack = viewModel::clearSelectedMember,
                         onEditMember = { viewModel.openEditMemberDialog(it) },
+                        onUploadPhoto = viewModel::uploadSelectedMemberPhoto,
                         onSellSubscription = viewModel::openSellSubscriptionDialog,
                         onTopUpWallet = viewModel::openTopUpDialog,
                         onSettleDebt = viewModel::openSettleDebtDialog,
@@ -245,12 +271,16 @@ fun MembersScreen(
 private fun MemberListPane(
     state: MembersUiState,
     nowMs: Long,
+    photoStore: MemberPhotoStore?,
     onSearchChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onAddMember: () -> Unit,
     onSelectMember: (String) -> Unit,
+    onSendReminder: (AtRiskMemberDto) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var radarExpanded by rememberSaveable { mutableStateOf(false) }
+
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
@@ -292,6 +322,17 @@ private fun MemberListPane(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (state.atRiskMembers.isNotEmpty()) {
+                CompactChurnRadarCard(
+                    atRiskMembers = state.atRiskMembers,
+                    sendingMemberIds = state.sendingReminderMemberIds,
+                    expanded = radarExpanded,
+                    onToggleExpand = { radarExpanded = !radarExpanded },
+                    onSelectMember = onSelectMember,
+                    onSendReminder = onSendReminder,
+                )
+            }
+
             if (state.isLoadingList && state.members.isEmpty()) {
                 LoadingStateView()
             } else if (state.members.isEmpty()) {
@@ -309,6 +350,7 @@ private fun MemberListPane(
                         MemberDirectoryItem(
                             summary = item,
                             nowMs = nowMs,
+                            photoStore = photoStore,
                             selected = isSelected,
                             onClick = { onSelectMember(item.member.id) },
                         )
@@ -320,9 +362,131 @@ private fun MemberListPane(
 }
 
 @Composable
+private fun CompactChurnRadarCard(
+    atRiskMembers: List<AtRiskMemberDto>,
+    sendingMemberIds: Set<String>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onSelectMember: (String) -> Unit,
+    onSendReminder: (AtRiskMemberDto) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = GymColors.AmberBg.copy(alpha = 0.35f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleExpand),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PersonSearch,
+                        contentDescription = null,
+                        tint = GymColors.AmberFg,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "رادار ریزش (${atRiskMembers.size.formatFa()} عضو)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = GymColors.AmberFg,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "بستن" else "باز کردن",
+                    tint = GymColors.AmberFg,
+                )
+            }
+
+            if (expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    atRiskMembers.take(6).forEach { item ->
+                        val isSending = item.memberId in sendingMemberIds
+                        val reasonBg = if (item.reason == ChurnRiskReason.EXPIRING_NO_RENEWAL) GymColors.RedBg else GymColors.AmberBg
+                        val reasonFg = if (item.reason == ChurnRiskReason.EXPIRING_NO_RENEWAL) GymColors.RedFg else GymColors.AmberFg
+                        val whatsAppUrl = buildWhatsAppUrl(
+                            item.memberMobile,
+                            "سلام ${item.memberName} عزیز، منتظر دیدارتان در باشگاه هستیم!",
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelectMember(item.memberId) },
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        item.memberName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatusBadge(item.reason.labelFa(), reasonBg, reasonFg)
+                                }
+                                Text(
+                                    item.memberMobile.toPersianDigits(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = { onSendReminder(item) },
+                                        enabled = !isSending,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp),
+                                    ) {
+                                        if (!isSending) {
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        LoadingButtonContent(isLoading = isSending, label = "پیام یادآوری", loadingLabel = "ارسال...")
+                                    }
+                                    if (whatsAppUrl != null) {
+                                        OutlinedButton(
+                                            onClick = { openExternalUrl(whatsAppUrl) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("واتساپ")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MemberDirectoryItem(
     summary: MemberSummaryDto,
     nowMs: Long,
+    photoStore: MemberPhotoStore?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -338,9 +502,16 @@ private fun MemberDirectoryItem(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            MemberAvatar(
+                memberId = summary.member.id,
+                fullName = summary.member.fullName,
+                hasPhoto = summary.member.hasPhoto,
+                photoStore = photoStore,
+                size = 44.dp,
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(summary.member.fullName, style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -376,13 +547,16 @@ private fun MemberDetailPane(
     detail: MemberDetailDto?,
     walletLedger: List<WalletLedgerEntry>,
     debtLedger: List<DebtLedgerEntry>,
+    photoStore: MemberPhotoStore?,
     nowMs: Long,
     isCompact: Boolean,
     isLoading: Boolean,
     isSaving: Boolean,
+    isUploadingPhoto: Boolean,
     showBack: Boolean,
     onBack: () -> Unit,
     onEditMember: (com.gympro.domain.model.Member) -> Unit,
+    onUploadPhoto: () -> Unit,
     onSellSubscription: () -> Unit,
     onTopUpWallet: () -> Unit,
     onSettleDebt: () -> Unit,
@@ -414,7 +588,10 @@ private fun MemberDetailPane(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             if (showBack) {
                                 IconButton(
                                     onClick = onBack,
@@ -423,6 +600,13 @@ private fun MemberDetailPane(
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                                 }
                             }
+                            MemberAvatar(
+                                memberId = member.id,
+                                fullName = member.fullName,
+                                hasPhoto = member.hasPhoto,
+                                photoStore = photoStore,
+                                size = 72.dp,
+                            )
                             Column {
                                 Text(member.fullName, style = MaterialTheme.typography.titleLarge)
                                 Text(
@@ -436,6 +620,23 @@ private fun MemberDetailPane(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            OutlinedButton(
+                                onClick = onUploadPhoto,
+                                enabled = !isUploadingPhoto && !isSaving,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                if (!isUploadingPhoto) {
+                                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                LoadingButtonContent(
+                                    isLoading = isUploadingPhoto,
+                                    label = "ثبت / تغییر عکس",
+                                    loadingLabel = "در حال بارگذاری...",
+                                    spinnerColor = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                             OutlinedButton(
                                 onClick = { onEditMember(member) },
                                 shape = RoundedCornerShape(8.dp),

@@ -89,6 +89,8 @@ class HardeningV101IntegrationTest {
             seedEnabled = true,
             seedOwnerPassword = seedOwnerPassword,
             backupDir = tempDir.resolve("backups").toFile().absolutePath,
+            backupEncryptionKey = if (env == "production") "test-production-backup-key-for-regression-tests!" else null,
+            allowPlaintextBackup = true,
             enableBackupScheduler = false,
             corsAllowedOrigins = corsAllowedOrigins,
             webDir = webDir,

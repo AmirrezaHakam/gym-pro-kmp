@@ -1,6 +1,7 @@
 package com.gympro.server.config
 
 import com.gympro.domain.validation.IranianInputValidator
+import java.util.Base64
 
 data class ServerConfig(
     val env: String = System.getenv("GYM_ENV") ?: "development",
@@ -23,13 +24,22 @@ data class ServerConfig(
     val logDir: String = System.getenv("GYM_LOG_DIR")?.trim()?.takeIf { it.isNotEmpty() }
         ?: System.getProperty("GYM_LOG_DIR")?.trim()?.takeIf { it.isNotEmpty() }
         ?: "./logs",
-    val enableBackupScheduler: Boolean = (System.getenv("GYM_BACKUP_SCHEDULER") ?: "true").toBoolean(),
+    val enableBackupScheduler: Boolean = !System.getenv("GYM_BACKUP_SCHEDULER").orEmpty().trim().equals("false", ignoreCase = true),
+    val backupIntervalHours: Int = System.getenv("GYM_BACKUP_INTERVAL_HOURS")?.toIntOrNull()?.coerceAtLeast(1) ?: 24,
+    val allowPlaintextBackup: Boolean = System.getenv("GYM_ALLOW_PLAINTEXT_BACKUP")?.trim().toBoolean(),
     val corsAllowedOrigins: List<String> = parseOrigins(System.getenv("GYM_CORS_ALLOWED_ORIGINS")),
     val webDir: String? = System.getenv("GYM_WEB_DIR")?.trim()?.takeIf { it.isNotEmpty() },
     val demoSeedEnabled: Boolean = (System.getenv("GYM_DEMO_SEED") ?: "false").toBoolean(),
+    val mediaDir: String = System.getenv("GYM_MEDIA_DIR")?.trim()?.takeIf { it.isNotEmpty() } ?: "./media",
+    val smsProvider: String = System.getenv("GYM_SMS_PROVIDER")?.trim()?.takeIf { it.isNotEmpty() } ?: "MOCK",
+    val smsApiKey: String? = System.getenv("GYM_SMS_API_KEY")?.trim()?.takeIf { it.isNotEmpty() },
+    val smsSenderLine: String? = System.getenv("GYM_SMS_SENDER_LINE")?.trim()?.takeIf { it.isNotEmpty() },
+    val smsUnitCostToman: Long = (System.getenv("GYM_SMS_UNIT_COST_TOMAN")?.toLongOrNull() ?: 150L).coerceAtLeast(0L),
     internal val skipInitialOwnerPasswordRotationForTests: Boolean = false,
 ) {
     fun isProduction(): Boolean = env.equals("production", ignoreCase = true)
+
+    internal fun permitsPlaintextBackup(): Boolean = env.equals("development", ignoreCase = true) && allowPlaintextBackup
 
     fun validateForStartup() {
         if (isProduction()) {
@@ -41,6 +51,12 @@ data class ServerConfig(
             if (jwtSecret.isBlank() || jwtSecret == DEV_DEFAULT_JWT_SECRET || jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
                 throw IllegalStateException(
                     "Production startup blocked: GYM_JWT_SECRET must be set to a strong non-default secret of at least $MIN_JWT_SECRET_LENGTH characters."
+                )
+            }
+            if (!isStrongBackupKey(backupEncryptionKey)) {
+                throw IllegalStateException(
+                    "Production startup blocked: GYM_BACKUP_ENCRYPTION_KEY must be set to at least 32 decoded bytes " +
+                        "(Base64 or hex) or a passphrase of at least 32 characters."
                 )
             }
         }
@@ -60,6 +76,27 @@ data class ServerConfig(
         const val DEV_DEFAULT_JWT_SECRET = "dev-gym-pro-jwt-secret-change-in-prod-32chars!"
         const val DEV_DEFAULT_SEED_OWNER_PASSWORD = "Owner@1234"
         const val MIN_JWT_SECRET_LENGTH = 32
+
+        private val hexKeyPattern = Regex("[0-9a-fA-F]+")
+        private val base64KeyPattern = Regex("[A-Za-z0-9+/_-]+={0,2}")
+
+        private fun isStrongBackupKey(rawKey: String?): Boolean {
+            val key = rawKey?.trim().orEmpty()
+            if (key.length < 32) return false
+            if (hexKeyPattern.matches(key) && key.length % 2 == 0) return key.length >= 64
+
+            // Treat a valid encoded value as bytes so short keys cannot pass as long text.
+            if (base64KeyPattern.matches(key)) {
+                val decoder = if ('-' in key || '_' in key) Base64.getUrlDecoder() else Base64.getDecoder()
+                val decoded = try {
+                    decoder.decode(key)
+                } catch (_: IllegalArgumentException) {
+                    return '=' !in key
+                }
+                return (decoded.size >= 32).also { decoded.fill(0) }
+            }
+            return true
+        }
 
         fun parseOrigins(raw: String?): List<String> =
             raw.orEmpty()

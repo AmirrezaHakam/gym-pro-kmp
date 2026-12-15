@@ -61,14 +61,20 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
 import java.util.UUID
 import javax.crypto.AEADBadTagException
 import kotlin.test.Test
@@ -300,11 +306,78 @@ class ConcurrencyAndRecoveryTest {
         }
 
     @Test
+    fun `manual backup without a key is denied in development by default`() =
+        testApplication {
+            val config = tempConfig().copy(allowPlaintextBackup = false)
+            application { gymProModule(config) }
+            val client = jsonClient()
+            val ownerToken = client.login("owner", "OwnerPassword123").accessToken
+
+            val response = client.post("/api/v1/admin/backup") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+            }
+            assertEquals(HttpStatusCode.InternalServerError, response.status)
+            assertEquals("BACKUP_KEY_REQUIRED", response.body<ApiErrorResponse>().error.code)
+            assertFalse(File(config.backupDir).exists())
+        }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `scheduler makes an encrypted backup after 30 seconds then follows the configured interval`() = runTest {
+        val tempDir = Files.createTempDirectory("gym-pro-scheduler-bkp-")
+        try {
+            val offsiteDir = tempDir.resolve("offsite").toFile().apply { mkdir() }
+            val config = tempConfig(tempDir)
+            val primaryDir = File(config.backupDir).apply { mkdir() }
+            val staleBackups = listOf(primaryDir, offsiteDir).map { dir ->
+                File(dir, "gym-pro-backup-stale.db.enc").apply {
+                    writeText("expired")
+                    assertTrue(setLastModified(1L))
+                }
+            }
+
+            val dbHandle = DatabaseFactory.init(config.dbUrl)
+            try {
+                val service = BackupService(
+                    dbHandle = dbHandle,
+                    backupDirPath = config.backupDir,
+                    encryptionKey = "test-scheduled-backup-key-for-regression-tests!",
+                    offsiteDirPath = offsiteDir.absolutePath,
+                )
+                service.scheduleIn(backgroundScope, interval = 2.hours)
+
+                advanceTimeBy(29.seconds)
+                runCurrent()
+                assertEquals(listOf(staleBackups.first()), primaryDir.listFiles()?.toList())
+                advanceTimeBy(1.seconds)
+                runCurrent()
+
+                assertTrue(staleBackups.none { it.exists() })
+                val backup = primaryDir.listFiles()?.single() ?: error("Missing scheduled backup")
+                assertTrue(backup.name.endsWith(".db.enc"))
+                assertTrue(service.latestBackupInfo().lastBackupEncrypted)
+                assertEquals(backup.name, offsiteDir.listFiles()?.single()?.name)
+                assertTrue(backup.readBytes().contentEquals(File(offsiteDir, backup.name).readBytes()))
+
+                advanceTimeBy(2.hours)
+                runCurrent()
+                assertEquals(2, primaryDir.listFiles()?.size)
+                assertEquals(2, offsiteDir.listFiles()?.size)
+            } finally {
+                dbHandle.close()
+            }
+        } finally {
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `encrypted backup with offsite copy decrypts cleanly, rejects wrong key, verifies integrity and retention`() =
         testApplication {
             val tempDir = Files.createTempDirectory("gym-pro-enc-bkp-")
             val offsiteDir = tempDir.resolve("offsite").toFile()
-            val encryptionKey = "SuperSecretBackupPassphrase!2026"
+            val encryptionKey = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
             val config = tempConfig(
                 tempDir = tempDir,
                 backupEncryptionKey = encryptionKey,
@@ -410,6 +483,54 @@ class ConcurrencyAndRecoveryTest {
             } finally {
                 secondaryHandle.close()
             }
+        }
+
+    @Test
+    fun `admin health counts uncheckpointed SQLite WAL and SHM bytes with JDBC query parameters`() =
+        testApplication {
+            val tempDir = Files.createTempDirectory("gym-pro-health-wal-")
+            val dbFile = tempDir.resolve("health test.db").toFile()
+            val walFile = File("${dbFile.path}-wal")
+            val shmFile = File("${dbFile.path}-shm")
+            val config = tempConfig(tempDir).copy(dbUrl = "jdbc:sqlite:${dbFile.path}?busy_timeout=5000")
+            var dbHandle: DatabaseHandle? = null
+            application { dbHandle = gymProModule(config) }
+
+            val client = jsonClient()
+            val ownerToken = client.login("owner", "OwnerPassword123").accessToken
+            checkNotNull(dbHandle).dataSource.connection.use { connection ->
+                connection.autoCommit = true
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("PRAGMA journal_mode").use { rows ->
+                        assertTrue(rows.next())
+                        assertEquals("wal", rows.getString(1))
+                    }
+                    statement.execute("PRAGMA wal_autocheckpoint = 0")
+                    statement.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                }
+            }
+            assertEquals(0L, walFile.length())
+
+            client.post("/api/v1/members") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(CreateMemberRequest("عضو تست سلامت", "09120000063"))
+            }.also { assertEquals(HttpStatusCode.Created, it.status) }
+
+            assertTrue(dbFile.isFile)
+            assertTrue(walFile.isFile && walFile.length() > 32L, "Expected uncheckpointed frames in the WAL")
+            assertTrue(shmFile.isFile && shmFile.length() > 0L)
+            val measuredBytes = dbFile.length() + walFile.length() + shmFile.length()
+            val health = client.get("/api/v1/admin/health") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+            }.also { assertEquals(HttpStatusCode.OK, it.status) }.body<SystemHealthDto>()
+
+            assertEquals("ok", health.dbStatus)
+            assertTrue(health.dbDiskFreeBytes > 0L)
+            assertEquals(measuredBytes, health.dbSizeBytes)
+            assertTrue(health.dbSizeBytes > dbFile.length())
+            assertTrue(health.dbSizeBytes > 4096L)
         }
 
     @Test

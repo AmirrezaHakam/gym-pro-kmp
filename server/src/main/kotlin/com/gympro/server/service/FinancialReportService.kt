@@ -20,7 +20,9 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.time.LocalDate
@@ -35,15 +37,14 @@ class FinancialReportService(
     ): FinancialSummaryReportDto = transaction(database) {
         val (rangeStart, rangeEnd, nowMs) = resolveRange(fromMs, toMs)
 
-        val allInvoices = InvoicesTable.selectAll()
-            .where {
-                (InvoicesTable.createdAtMs greaterEq rangeStart) and
-                    (InvoicesTable.createdAtMs lessEq rangeEnd)
-            }
+        val invoicePeriod = (InvoicesTable.createdAtMs greaterEq rangeStart) and
+            (InvoicesTable.createdAtMs lessEq rangeEnd)
+        val paidInvoices = InvoicesTable.selectAll()
+            .where { invoicePeriod and (InvoicesTable.status eq InvoiceStatus.PAID.name) }
             .toList()
-
-        val paidInvoices = allInvoices.filter { it[InvoicesTable.status] == InvoiceStatus.PAID.name }
-        val voidedCount = allInvoices.count { it[InvoicesTable.status] == InvoiceStatus.VOIDED.name }
+        val voidedCount = InvoicesTable.selectAll()
+            .where { invoicePeriod and (InvoicesTable.status eq InvoiceStatus.VOIDED.name) }
+            .count().toInt()
 
         var subRevenue = 0L
         var posRevenue = 0L
@@ -80,22 +81,16 @@ class FinancialReportService(
                 }
         }
 
-        val debtRows = DebtLedgerTable.selectAll()
+        val settledTotal = DebtLedgerTable.signedAmountToman.sum()
+        val debtSettledToman = -(DebtLedgerTable.select(settledTotal)
             .where {
                 (DebtLedgerTable.createdAtMs greaterEq rangeStart) and
-                    (DebtLedgerTable.createdAtMs lessEq rangeEnd)
+                    (DebtLedgerTable.createdAtMs lessEq rangeEnd) and
+                    (DebtLedgerTable.entryType eq DebtLedgerEntryType.SETTLE_PAYMENT.name)
             }
-            .toList()
-
-        var debtCharged = 0L
-        var debtSettled = 0L
-        for (row in debtRows) {
-            when (DebtLedgerEntryType.valueOf(row[DebtLedgerTable.entryType])) {
-                DebtLedgerEntryType.CHARGE_CREDIT -> debtCharged += row[DebtLedgerTable.signedAmountToman]
-                DebtLedgerEntryType.SETTLE_PAYMENT -> debtSettled += -row[DebtLedgerTable.signedAmountToman]
-                DebtLedgerEntryType.VOID_REVERSAL -> Unit
-            }
-        }
+            .single()[settledTotal] ?: 0L)
+        val outstandingTotal = MembersTable.debtBalanceToman.sum()
+        val totalOutstandingDebtToman = MembersTable.select(outstandingTotal).single()[outstandingTotal] ?: 0L
 
         val expenseRows = ExpensesTable.selectAll()
             .where {
@@ -126,8 +121,8 @@ class FinancialReportService(
             posCogsToman = posCogs,
             posGrossProfitToman = posGrossProfit,
             walletTopUpToman = walletTopUp,
-            debtChargedToman = debtCharged,
-            debtSettledToman = debtSettled,
+            debtChargedToman = revenueByChannel[PaymentChannel.CREDIT_DEBT] ?: 0L,
+            debtSettledToman = debtSettledToman,
             totalExpensesToman = totalExpenses,
             netOperatingProfitToman = netOperatingProfit,
             paidInvoiceCount = paidInvoices.size,
@@ -135,6 +130,7 @@ class FinancialReportService(
             revenueByChannel = revenueByChannel,
             expensesByCategory = expensesByCategory,
             generatedAtMs = nowMs,
+            totalOutstandingDebtToman = totalOutstandingDebtToman,
         )
     }
 
@@ -158,6 +154,7 @@ class FinancialReportService(
         addMetric("خلاصه مالی", "شارژ کیف پول (تومان)", summary.walletTopUpToman)
         addMetric("خلاصه مالی", "نسیه ثبت‌شده (تومان)", summary.debtChargedToman)
         addMetric("خلاصه مالی", "بدهی تسویه‌شده (تومان)", summary.debtSettledToman)
+        rows += listOf("خلاصه مالی", "کل مانده بدهی فعلی اعضا (تومان)", summary.totalOutstandingDebtToman.toString(), "", "")
         addMetric("خلاصه مالی", "مجموع هزینه‌ها (تومان)", summary.totalExpensesToman)
         addMetric("خلاصه مالی", "سود عملیاتی خالص (تومان)", summary.netOperatingProfitToman)
         addMetric("خلاصه مالی", "تعداد فاکتورهای معتبر", summary.paidInvoiceCount.toLong())

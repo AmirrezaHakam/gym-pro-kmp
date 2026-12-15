@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.CardMembership
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -38,12 +40,15 @@ import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,10 +64,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -84,10 +91,13 @@ import com.gympro.app.ui.theme.GymColors
 import com.gympro.data.storage.THEME_MODE_DARK
 import com.gympro.data.storage.THEME_MODE_LIGHT
 import com.gympro.data.storage.THEME_MODE_SYSTEM
+import com.gympro.domain.dto.SmsLogsPageDto
+import com.gympro.domain.dto.BackupVerifyResponse
 import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.PlanType
+import com.gympro.domain.model.SmsSendStatus
 import com.gympro.domain.model.StaffRole
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
@@ -107,18 +117,22 @@ fun SettingsScreen(
     val canVerifyChain = RbacPolicy.hasPermission(actorRole, Permission.VERIFY_AUDIT_CHAIN)
     val canTriggerBackup = RbacPolicy.hasPermission(actorRole, Permission.TRIGGER_BACKUP)
     val canViewSystemHealth = RbacPolicy.hasPermission(actorRole, Permission.VIEW_SYSTEM_HEALTH)
+    val canViewSmsLogs = RbacPolicy.hasPermission(actorRole, Permission.VIEW_SMS_LOGS)
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabCount = if (canViewAuditLogs) 4 else 3
     val effectiveTab = selectedTab.coerceIn(0, tabCount - 1)
 
-    LaunchedEffect(canViewAuditLogs, canViewSystemHealth) {
+    LaunchedEffect(canViewAuditLogs, canViewSystemHealth, canViewSmsLogs) {
         viewModel.loadAll()
         if (canViewSystemHealth) {
             viewModel.loadSystemHealth()
         }
         if (canViewAuditLogs) {
             viewModel.loadAuditLogs()
+        }
+        if (canViewSmsLogs) {
+            viewModel.loadSmsLogs()
         }
     }
 
@@ -174,6 +188,7 @@ fun SettingsScreen(
                             viewModel.loadAll()
                             if (canViewSystemHealth) viewModel.loadSystemHealth()
                             if (canViewAuditLogs) viewModel.loadAuditLogs()
+                            if (canViewSmsLogs) viewModel.loadSmsLogs()
                         },
                         modifier = Modifier.size(48.dp),
                     ) {
@@ -189,7 +204,18 @@ fun SettingsScreen(
 
             if (canViewSystemHealth) {
                 state.systemHealth?.let { health ->
-                    SystemHealthStatusCard(health = health)
+                    SystemHealthStatusCard(
+                        health = health,
+                        verification = state.backupVerification,
+                        isVerifyingBackup = state.isVerifyingBackup,
+                        onVerifyBackup = viewModel::verifyLatestBackup,
+                    )
+                }
+            }
+
+            if (canViewSmsLogs) {
+                state.smsLogsPage?.let { smsPage ->
+                    SmsLogsStatusCard(smsLogsPage = smsPage)
                 }
             }
 
@@ -1219,7 +1245,12 @@ private fun ChangePasswordDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SystemHealthStatusCard(health: SystemHealthDto) {
+private fun SystemHealthStatusCard(
+    health: SystemHealthDto,
+    verification: BackupVerifyResponse?,
+    isVerifyingBackup: Boolean,
+    onVerifyBackup: () -> Unit,
+) {
     val hasWarning = health.lowDiskWarning || health.backupStatus != "OK" || health.dbStatus != "ok"
     val (badgeText, badgeBg, badgeFg) = when {
         health.dbStatus != "ok" -> Triple("خطای دیتابیس", GymColors.RedBg, GymColors.RedFg)
@@ -1248,7 +1279,7 @@ private fun SystemHealthStatusCard(health: SystemHealthDto) {
             val freeBytes = minOf(health.dbDiskFreeBytes, health.backupDiskFreeBytes)
             val encLabel = if (health.lastBackupEncrypted) " (رمزنگاری‌شده)" else ""
             val backupSummary = when (health.backupStatus) {
-                "OK" -> "بکاپ: سالم$encLabel • ${health.lastBackupAtMs?.formatJalaliDateTime() ?: ""}"
+                "OK" -> "بکاپ: به‌روز$encLabel • ${health.lastBackupAtMs?.formatJalaliDateTime() ?: ""}"
                 "STALE" -> "بکاپ: قدیمی$encLabel • ${health.lastBackupAtMs?.formatJalaliDateTime() ?: ""}"
                 else -> "بکاپ: ثبت نشده"
             }
@@ -1277,6 +1308,38 @@ private fun SystemHealthStatusCard(health: SystemHealthDto) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            OutlinedButton(
+                onClick = onVerifyBackup,
+                enabled = !isVerifyingBackup,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                if (isVerifyingBackup) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (isVerifyingBackup) "در حال بررسی بکاپ…" else "بررسی سلامت آخرین بکاپ")
+            }
+            verification?.let { result ->
+                StatusBadge(
+                    text = if (result.valid) "بکاپ تأیید شد" else "بکاپ تأیید نشد",
+                    backgroundColor = if (result.valid) GymColors.EmeraldBg else GymColors.RedBg,
+                    contentColor = if (result.valid) GymColors.EmeraldFg else GymColors.RedFg,
+                )
+                Text(result.messageFa, style = MaterialTheme.typography.bodySmall)
+                if (result.filename.isNotEmpty()) {
+                    Text("فایل: ${result.filename}", style = MaterialTheme.typography.bodySmall)
+                    val integrity = result.integrityCheck.ifEmpty { "بررسی نشد" }
+                    val audit = when {
+                        result.auditChainValid -> "معتبر"
+                        result.integrityCheck == "ok" -> "تأیید نشد"
+                        else -> "بررسی نشد"
+                    }
+                    Text("PRAGMA integrity_check: $integrity", style = MaterialTheme.typography.bodySmall)
+                    Text("زنجیره حسابرسی: $audit", style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
 }
@@ -1294,5 +1357,115 @@ private fun formatBytesCompact(bytes: Long): String {
         bytes >= mb -> "${(bytes / mb).formatFa()} MB"
         bytes >= kb -> "${(bytes / kb).formatFa()} KB"
         else -> "${bytes.formatFa()} B"
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmsLogsStatusCard(smsLogsPage: SmsLogsPageDto) {
+    var showRecentRows by rememberSaveable { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Sms,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text("گزارش و هزینه پیامک", style = MaterialTheme.typography.titleSmall)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusBadge(
+                        text = smsLogsPage.activeProvider.labelFa(),
+                        backgroundColor = GymColors.PrimaryContainer,
+                        contentColor = GymColors.OnPrimaryContainer,
+                    )
+                    if (smsLogsPage.items.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showRecentRows = !showRecentRows },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showRecentRows) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showRecentRows) "بستن گزارش پیامک" else "نمایش گزارش پیامک",
+                            )
+                        }
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "کل رکوردها: ${smsLogsPage.totalCount.formatFa()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "ارسال موفق: ${smsLogsPage.sentCount.formatFa()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.EmeraldFg,
+                )
+                Text(
+                    "مجموع هزینه: ${smsLogsPage.totalCostToman.formatToman()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            if (showRecentRows && smsLogsPage.items.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    smsLogsPage.items.take(8).forEach { log ->
+                        val (bg, fg) = when (log.status) {
+                            SmsSendStatus.SENT -> GymColors.EmeraldBg to GymColors.EmeraldFg
+                            SmsSendStatus.MOCK_SENT -> GymColors.PrimaryContainer to GymColors.OnPrimaryContainer
+                            SmsSendStatus.FAILED -> GymColors.RedBg to GymColors.RedFg
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${log.recipientMobile.toPersianDigits()} • ${log.templateType.labelFa()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "${log.createdAtMs.formatJalaliDateTime()} • ${log.costToman.formatToman()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            StatusBadge(text = log.status.labelFa(), backgroundColor = bg, contentColor = fg)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

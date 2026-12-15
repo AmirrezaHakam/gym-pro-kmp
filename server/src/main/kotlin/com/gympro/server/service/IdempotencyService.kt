@@ -31,6 +31,7 @@ class IdempotencyService(
         call: ApplicationCall,
         staffId: String,
         successStatus: HttpStatusCode = HttpStatusCode.OK,
+        noinline afterCommit: (suspend (Res) -> Unit)? = null,
         crossinline block: (Req) -> Res,
     ) {
         val key = call.request.headers["Idempotency-Key"]?.trim()
@@ -62,7 +63,8 @@ class IdempotencyService(
             )
         }
 
-        val (statusToSend, jsonToSend) = executeInTx(
+        var freshResult: Res? = null
+        val (statusToSend, jsonToSend, wasFresh) = executeInTxWithFreshFlag(
             key = key,
             staffId = staffId,
             endpoint = endpoint,
@@ -70,7 +72,12 @@ class IdempotencyService(
             successStatus = successStatus,
         ) {
             val result = block(decodedRequest)
+            freshResult = result
             json.encodeToString(result)
+        }
+
+        if (wasFresh && freshResult != null && afterCommit != null) {
+            runCatching { afterCommit(freshResult as Res) }
         }
 
         call.respondText(
@@ -88,6 +95,25 @@ class IdempotencyService(
         successStatus: HttpStatusCode,
         action: () -> String,
     ): Pair<Int, String> {
+        val (status, body, _) = executeInTxWithFreshFlag(
+            key = key,
+            staffId = staffId,
+            endpoint = endpoint,
+            requestHash = requestHash,
+            successStatus = successStatus,
+            action = action,
+        )
+        return status to body
+    }
+
+    fun executeInTxWithFreshFlag(
+        key: String,
+        staffId: String,
+        endpoint: String,
+        requestHash: String,
+        successStatus: HttpStatusCode,
+        action: () -> String,
+    ): Triple<Int, String, Boolean> {
         return transaction(database) {
             val existing = IdempotencyKeysTable
                 .selectAll()
@@ -104,8 +130,11 @@ class IdempotencyService(
                         messageFa = "کلید یکتای درخواست قبلاً با محتوای متفاوتی استفاده شده است.",
                     )
                 }
-                return@transaction existing[IdempotencyKeysTable.responseStatus] to
-                    existing[IdempotencyKeysTable.responseBody]
+                return@transaction Triple(
+                    existing[IdempotencyKeysTable.responseStatus],
+                    existing[IdempotencyKeysTable.responseBody],
+                    false,
+                )
             }
 
             val responseBody = action()
@@ -122,7 +151,7 @@ class IdempotencyService(
                 it[createdAtMs] = nowMs
             }
 
-            statusCode to responseBody
+            Triple(statusCode, responseBody, true)
         }
     }
 

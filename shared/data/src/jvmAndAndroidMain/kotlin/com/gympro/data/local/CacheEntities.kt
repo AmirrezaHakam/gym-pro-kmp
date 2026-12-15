@@ -39,6 +39,7 @@ data class MemberEntity(
     val emergencyContactName: String?,
     val emergencyContactPhone: String?,
     val photoPath: String?,
+    val hasPhoto: Boolean = false,
     val notes: String,
     val walletBalanceToman: Long,
     val debtBalanceToman: Long,
@@ -113,6 +114,7 @@ data class ActiveCheckInEntity(
     val lockerNumber: String?,
     val remainingSessions: Int?,
     val effectiveEndsAtMs: Long,
+    val hasPhoto: Boolean = false,
 )
 
 @Entity(tableName = "current_shift_cache")
@@ -192,6 +194,7 @@ fun Member.toEntity(): MemberEntity = MemberEntity(
     emergencyContactName = emergencyContactName,
     emergencyContactPhone = emergencyContactPhone,
     photoPath = photoPath,
+    hasPhoto = hasPhoto,
     notes = notes,
     walletBalanceToman = walletBalanceToman,
     debtBalanceToman = debtBalanceToman,
@@ -210,6 +213,7 @@ fun MemberEntity.toDomain(): Member = Member(
     emergencyContactName = emergencyContactName,
     emergencyContactPhone = emergencyContactPhone,
     photoPath = photoPath,
+    hasPhoto = hasPhoto,
     notes = notes,
     walletBalanceToman = walletBalanceToman,
     debtBalanceToman = debtBalanceToman,
@@ -323,6 +327,7 @@ fun ActiveCheckInDto.toEntity(): ActiveCheckInEntity = ActiveCheckInEntity(
     lockerNumber = lockerNumber,
     remainingSessions = remainingSessions,
     effectiveEndsAtMs = effectiveEndsAtMs,
+    hasPhoto = hasPhoto,
 )
 
 fun ActiveCheckInEntity.toDomain(): ActiveCheckInDto = ActiveCheckInDto(
@@ -345,6 +350,7 @@ fun ActiveCheckInEntity.toDomain(): ActiveCheckInDto = ActiveCheckInDto(
     lockerNumber = lockerNumber,
     remainingSessions = remainingSessions,
     effectiveEndsAtMs = effectiveEndsAtMs,
+    hasPhoto = hasPhoto,
 )
 
 fun ShiftDetailDto.toEntity(json: Json): CurrentShiftEntity = CurrentShiftEntity(

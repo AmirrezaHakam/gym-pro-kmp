@@ -152,6 +152,7 @@ class CheckInAndLockerService(
                     lockerNumber = lockerNumber,
                     remainingSessions = sub.remainingSessions,
                     effectiveEndsAtMs = sub.effectiveEndsAtMs,
+                    hasPhoto = member.hasPhoto,
                 )
             }
     }
@@ -313,6 +314,7 @@ class CheckInAndLockerService(
             subscription = updatedSub,
             locker = updatedLocker,
             memberName = member.fullName,
+            hasPhoto = member.hasPhoto,
         )
     }
 
@@ -375,6 +377,7 @@ class CheckInAndLockerService(
             subscription = sub,
             locker = releasedLocker,
             memberName = member.fullName,
+            hasPhoto = member.hasPhoto,
         )
     }
 
@@ -464,6 +467,7 @@ class CheckInAndLockerService(
             subscription = finalSub,
             locker = releasedLocker,
             memberName = member.fullName,
+            hasPhoto = member.hasPhoto,
         )
     }
 

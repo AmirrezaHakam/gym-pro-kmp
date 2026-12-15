@@ -417,7 +417,12 @@ fun PosScreen(
     if (voidInvoice != null && state.showVoidInvoiceConfirmStep) {
         ConfirmDestructiveActionDialog(
             title = "تایید نهایی ابطال فاکتور",
-            message = "آیا از ابطال قطعی فاکتور ${voidInvoice.invoiceNumber.toPersianDigits()} به مبلغ ${voidInvoice.totalPayableToman.formatToman()} اطمینان دارید؟ این عملیات غیرقابل بازگشت است و موجودی کالا، کیف پول و صندوق نقدی را برمی‌گرداند.",
+            message = buildString {
+                append("آیا از ابطال قطعی فاکتور ${voidInvoice.invoiceNumber.toPersianDigits()} به مبلغ ${voidInvoice.totalPayableToman.formatToman()} اطمینان دارید؟ این عملیات غیرقابل بازگشت است و موجودی کالا، کیف پول و صندوق نقدی را برمی‌گرداند.")
+                if (voidInvoice.payments.any { !it.isReversal && it.channel == PaymentChannel.CREDIT_DEBT }) {
+                    append("\n\nاگر فاکتور نسیه قبلاً بخشی یا تماماً تسویه شده باشد، مبلغ تسویه‌شده خودکار به کیف پول عضو برمی‌گردد.")
+                }
+            },
             confirmLabel = "بله، ابطال قطعی شود",
             isProcessing = state.isSubmitting,
             onConfirm = { viewModel.confirmVoidInvoice(onShiftRefreshNeeded) },

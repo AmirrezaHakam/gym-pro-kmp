@@ -5,6 +5,8 @@ import com.gympro.domain.dto.ApiErrorResponse
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.DatabaseFactory
 import com.gympro.server.db.DatabaseHandle
+import com.gympro.server.db.sqliteFilePath
+import com.gympro.server.db.tryLockDatabase
 import com.gympro.server.db.StaffUsersTable
 import com.gympro.server.plugins.AppException
 import com.gympro.server.routes.registerSlice1Routes
@@ -20,6 +22,7 @@ import com.gympro.server.service.ExpenseService
 import com.gympro.server.service.FinancialReportService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.MemberAndPlanService
+import com.gympro.server.service.MemberPhotoService
 import com.gympro.server.service.PosAndInvoiceService
 import com.gympro.server.service.ProductAndInventoryService
 import com.gympro.server.service.SeedService
@@ -27,6 +30,9 @@ import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SubscriptionService
 import com.gympro.server.service.SystemHealthService
 import com.gympro.server.service.WalletService
+import com.gympro.server.sms.SmsProvider
+import com.gympro.server.sms.SmsProviderFactory
+import com.gympro.server.sms.SmsService
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -35,6 +41,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.auth.HttpAuthHeader
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStarted
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.application.createApplicationPlugin
@@ -73,14 +80,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
 import java.io.File
 import java.net.URI
+import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
@@ -96,14 +101,26 @@ private val SecurityHeadersPlugin = createApplicationPlugin(name = "SecurityHead
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
+    if (args.firstOrNull() == "restore") {
+        exitProcess(BackupRestoreCli.run(args.drop(1)))
+    }
+
     val config = ServerConfig()
-    embeddedServer(Netty, port = config.port, host = config.host) {
-        gymProModule(config)
-    }.start(wait = true)
+    val dbLock = sqliteFilePath(config.dbUrl)?.let {
+        checkNotNull(tryLockDatabase(it)) { "The GymPro database is in use by another server or offline restore." }
+    }
+    dbLock.use {
+        embeddedServer(Netty, port = config.port, host = config.host) {
+            gymProModule(config)
+        }.start(wait = true)
+    }
 }
 
-fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHandle {
+fun Application.gymProModule(
+    config: ServerConfig = ServerConfig(),
+    smsProviderOverride: SmsProvider? = null,
+): DatabaseHandle {
     config.validateForStartup()
 
     val jsonSerializer = Json {
@@ -130,12 +147,19 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     val expenseService = ExpenseService(dbHandle.database, broadcaster)
     val dashboardService = DashboardService(dbHandle.database, shiftService)
     val financialReportService = FinancialReportService(dbHandle.database)
+    val memberPhotoService = MemberPhotoService(dbHandle.database, config)
+    val smsService = SmsService(
+        database = dbHandle.database,
+        config = config,
+        provider = smsProviderOverride ?: SmsProviderFactory.fromConfig(config),
+    )
     val backupService = BackupService(
         dbHandle = dbHandle,
         backupDirPath = config.backupDir,
         encryptionKey = config.backupEncryptionKey,
         backupRetentionDays = config.backupRetentionDays,
         offsiteDirPath = config.backupOffsiteDir,
+        allowPlaintextBackup = config.permitsPlaintextBackup(),
     )
     val systemHealthService = SystemHealthService(
         config = config,
@@ -145,12 +169,9 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
     )
 
     val backupScope = if (config.enableBackupScheduler) {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).apply {
-            launch {
-                while (isActive) {
-                    delay(24.hours)
-                    runCatching { backupService.createOnlineBackup(staffId = null) }
-                }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
+            monitor.subscribe(ApplicationStarted) {
+                backupService.scheduleIn(scope, config.backupIntervalHours.hours)
             }
         }
     } else {
@@ -360,12 +381,15 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             memberAndPlanService = memberAndPlanService,
             subscriptionService = subscriptionService,
             checkInAndLockerService = checkInAndLockerService,
+            memberPhotoService = memberPhotoService,
+            smsService = smsService,
         )
         registerSlice2Routes(
             idempotency = idempotencyService,
             productAndInventoryService = productAndInventoryService,
             walletService = walletService,
             posAndInvoiceService = posAndInvoiceService,
+            smsService = smsService,
         )
         registerSlice3Routes(
             database = dbHandle.database,
@@ -378,6 +402,7 @@ fun Application.gymProModule(config: ServerConfig = ServerConfig()): DatabaseHan
             backupService = backupService,
             systemHealthService = systemHealthService,
             broadcaster = broadcaster,
+            smsService = smsService,
         )
 
         val webDir = config.webDir?.let(::File)

@@ -5,7 +5,9 @@ import com.gympro.domain.dto.CloseShiftRequest
 import com.gympro.domain.dto.CreateExpenseRequest
 import com.gympro.domain.dto.ItemsResponse
 import com.gympro.domain.dto.LiveEventDto
+import com.gympro.domain.dto.SendReminderRequest
 import com.gympro.domain.model.AuditSeverity
+import com.gympro.domain.model.SmsLog
 import com.gympro.domain.model.StaffRole
 import com.gympro.server.plugins.requireRoles
 import com.gympro.server.plugins.requireStaff
@@ -17,6 +19,7 @@ import com.gympro.server.service.FinancialReportService
 import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.ShiftService
 import com.gympro.server.service.SystemHealthService
+import com.gympro.server.sms.SmsService
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -32,7 +35,9 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
@@ -48,6 +53,7 @@ fun Route.registerSlice3Routes(
     backupService: BackupService,
     systemHealthService: SystemHealthService,
     broadcaster: LiveMetricsBroadcaster,
+    smsService: SmsService,
 ) {
     authenticate("auth-jwt") {
         // Real-time WebSocket hub for Owner Dashboard & Reception sync
@@ -132,6 +138,23 @@ fun Route.registerSlice3Routes(
             get("/subscriptions/expiring") {
                 val withinDays = call.request.queryParameters["withinDays"]?.toIntOrNull() ?: 7
                 call.respond(HttpStatusCode.OK, ItemsResponse(dashboardService.listExpiringSubscriptions(withinDays)))
+            }
+
+            // Churn Radar & SMS Reminders (OWNER, MANAGER, RECEPTIONIST)
+            requireRoles(StaffRole.OWNER, StaffRole.MANAGER, StaffRole.RECEPTIONIST) {
+                get("/retention/at-risk") {
+                    call.respond(HttpStatusCode.OK, ItemsResponse(dashboardService.listAtRiskMembers()))
+                }
+                post("/sms/send-reminder") {
+                    val staff = call.requireStaff()
+                    idempotency.executeIdempotentOutsideTx<SendReminderRequest, SmsLog>(
+                        call = call,
+                        staffId = staff.staffId,
+                        successStatus = HttpStatusCode.Created,
+                    ) { req ->
+                        smsService.sendReminder(staff.staffId, req)
+                    }
+                }
             }
 
             // Owner & Manager Live Dashboard
@@ -224,6 +247,23 @@ fun Route.registerSlice3Routes(
                             status = HttpStatusCode.OK,
                         )
                     }
+                }
+
+                // SMS Gateway Logs & Spend Summary (OWNER & MANAGER)
+                get("/sms/logs") {
+                    val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
+                    val pageSize = call.request.queryParameters["pageSize"]?.toIntOrNull() ?: 30
+                    call.respond(HttpStatusCode.OK, smsService.listLogs(page, pageSize))
+                }
+            }
+
+            requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
+                post("/admin/backup/verify-latest") {
+                    val staff = call.requireStaff()
+                    val verification = withContext(Dispatchers.IO) {
+                        backupService.verifyLatestBackup(staff.staffId)
+                    }
+                    call.respond(HttpStatusCode.OK, verification)
                 }
             }
 

@@ -5,7 +5,13 @@ build/
 *.db
 *.db-wal
 *.db-shm
+*.gympro.lock
+*.db.pre-restore-*.bak*
+*.db.restore.tmp*
 local.properties
+.env
+.env.*.tmp
+.env.setup.lock
 keystore.properties
 *.jks
 *.keystore

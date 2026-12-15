@@ -11,10 +11,12 @@ import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.data.storage.THEME_MODE_SYSTEM
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.BackupVerifyResponse
 import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateStaffRequest
+import com.gympro.domain.dto.SmsLogsPageDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.SystemHealthDto
 import com.gympro.domain.dto.SystemInfoDto
@@ -31,6 +33,7 @@ import com.gympro.domain.repository.AdminRepository
 import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
 import com.gympro.domain.repository.CheckInRepository
+import com.gympro.domain.repository.RetentionSmsRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import com.gympro.domain.validation.IranianInputValidator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,6 +92,8 @@ data class SettingsUiState(
     val isVerifyingChain: Boolean = false,
     val lastBackup: BackupResponse? = null,
     val isBackingUp: Boolean = false,
+    val backupVerification: BackupVerifyResponse? = null,
+    val isVerifyingBackup: Boolean = false,
     // System info & password change (v1.0.1) & System health (v1.1.0)
     val systemInfo: SystemInfoDto? = null,
     val systemHealth: SystemHealthDto? = null,
@@ -99,6 +104,9 @@ data class SettingsUiState(
     val currentPasswordError: String? = null,
     val newPasswordError: String? = null,
     val confirmPasswordError: String? = null,
+    // SMS Logs & Spend (v1.4.0)
+    val smsLogsPage: SmsLogsPageDto? = null,
+    val isLoadingSmsLogs: Boolean = false,
 )
 
 class SettingsViewModel(
@@ -110,6 +118,7 @@ class SettingsViewModel(
     private val auditRepository: AuditRepository,
     private val adminRepository: AdminRepository,
     private val appConfigStore: AppConfigStore? = null,
+    private val retentionSmsRepository: RetentionSmsRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -716,6 +725,22 @@ class SettingsViewModel(
         }
     }
 
+    fun verifyLatestBackup() {
+        if (_uiState.value.isVerifyingBackup) return
+        _uiState.update { it.copy(isVerifyingBackup = true, backupVerification = null, errorMessage = null) }
+        viewModelScope.launch {
+            adminRepository.verifyLatestBackup().fold(
+                onSuccess = { verification ->
+                    _uiState.update { it.copy(isVerifyingBackup = false, backupVerification = verification) }
+                    loadAuditLogs()
+                },
+                onFailure = { error ->
+                    _uiState.update { it.copy(isVerifyingBackup = false, errorMessage = error.toUserMessageFa()) }
+                },
+            )
+        }
+    }
+
     fun triggerBackup() {
         viewModelScope.launch {
             _uiState.update { it.copy(isBackingUp = true, errorMessage = null) }
@@ -725,6 +750,7 @@ class SettingsViewModel(
                         it.copy(
                             isBackingUp = false,
                             lastBackup = resp,
+                            backupVerification = null,
                             successMessage = "نسخه پشتیبان آنلاین «${resp.filename}» با موفقیت ایجاد شد.",
                         )
                     }
@@ -735,6 +761,21 @@ class SettingsViewModel(
                     _uiState.update {
                         it.copy(isBackingUp = false, errorMessage = err.toUserMessageFa())
                     }
+                },
+            )
+        }
+    }
+
+    fun loadSmsLogs() {
+        val repo = retentionSmsRepository ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingSmsLogs = true) }
+            repo.listSmsLogs(page = 1, pageSize = 30).fold(
+                onSuccess = { page ->
+                    _uiState.update { it.copy(smsLogsPage = page, isLoadingSmsLogs = false) }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingSmsLogs = false) }
                 },
             )
         }

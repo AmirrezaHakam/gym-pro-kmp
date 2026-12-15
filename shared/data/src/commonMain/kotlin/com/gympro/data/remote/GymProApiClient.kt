@@ -4,9 +4,11 @@ import com.gympro.data.storage.AppConfigStore
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.ApiErrorResponse
+import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.BackupVerifyResponse
 import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
@@ -35,8 +37,10 @@ import com.gympro.domain.dto.PinSwitchRequest
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.RefreshTokenRequest
+import com.gympro.domain.dto.SendReminderRequest
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.ShiftSummaryDto
+import com.gympro.domain.dto.SmsLogsPageDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
@@ -59,8 +63,10 @@ import com.gympro.domain.model.InventoryMovement
 import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.Locker
+import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
+import com.gympro.domain.model.SmsLog
 import com.gympro.domain.model.WalletLedgerEntry
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -71,7 +77,9 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
@@ -248,6 +256,50 @@ class GymProApiClient(
                 setBody(request)
             }
         }
+
+    suspend fun uploadMemberPhoto(
+        memberId: String,
+        imageBytes: ByteArray,
+        contentType: String,
+    ): Member =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/members/$memberId/photo") {
+                contentType(ContentType.parse(contentType))
+                setBody(imageBytes)
+            }
+        }
+
+    suspend fun getMemberPhotoBytes(memberId: String): ByteArray? {
+        val response = try {
+            httpClient.get("${baseUrl()}/api/v1/members/$memberId/photo")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            throw ApiException(
+                httpStatus = 0,
+                code = "NETWORK_OFFLINE",
+                messageFa = "ارتباط با سرور برقرار نشد. وضعیت شبکه یا آدرس سرور را بررسی کنید.",
+                isNetworkError = true,
+            )
+        }
+        if (response.status == HttpStatusCode.NotFound) {
+            return null
+        }
+        if (response.status.isSuccess()) {
+            return response.readRawBytes()
+        }
+        val bodyText = response.bodyAsText()
+        val parsedError = runCatching {
+            json.decodeFromString<ApiErrorResponse>(bodyText)
+        }.getOrNull()
+        throw ApiException(
+            httpStatus = response.status.value,
+            code = parsedError?.error?.code ?: "HTTP_${response.status.value}",
+            messageFa = parsedError?.error?.messageFa ?: "خطای سرور (${response.status.value})",
+            details = parsedError?.error?.details ?: emptyMap(),
+            isNetworkError = false,
+        )
+    }
 
     // --- Membership Plans & Subscriptions ---
 
@@ -681,6 +733,11 @@ class GymProApiClient(
             }
         }
 
+    suspend fun verifyLatestBackup(): BackupVerifyResponse =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/admin/backup/verify-latest")
+        }
+
     suspend fun getSystemHealth(): SystemHealthDto =
         executeJson {
             httpClient.get("${baseUrl()}/api/v1/admin/health")
@@ -718,6 +775,36 @@ class GymProApiClient(
             httpClient.get("${baseUrl()}/api/v1/reports/export/invoices.csv") {
                 fromMs?.let { parameter("fromMs", it) }
                 toMs?.let { parameter("toMs", it) }
+            }
+        }
+
+    // --- Tier 1: Churn Radar & Iranian SMS Panel (v1.4.0) ---
+
+    suspend fun getAtRiskMembers(): List<AtRiskMemberDto> =
+        executeJson<ItemsResponse<AtRiskMemberDto>> {
+            httpClient.get("${baseUrl()}/api/v1/retention/at-risk")
+        }.items
+
+    suspend fun sendReminder(
+        request: SendReminderRequest,
+        idempotencyKey: String? = null,
+    ): SmsLog =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/sms/send-reminder") {
+                contentType(ContentType.Application.Json)
+                idempotencyKey?.let { header("Idempotency-Key", it) }
+                setBody(request)
+            }
+        }
+
+    suspend fun listSmsLogs(
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SmsLogsPageDto =
+        executeJson {
+            httpClient.get("${baseUrl()}/api/v1/sms/logs") {
+                parameter("page", page)
+                parameter("pageSize", pageSize)
             }
         }
 

@@ -176,6 +176,7 @@ class MemberAndPlanService(private val database: Database) {
             it[emergencyContactName] = request.emergencyContactName?.trim()
             it[emergencyContactPhone] = normalizedEmergencyPhone
             it[photoPath] = null
+            it[photoFilename] = null
             it[notes] = request.notes.trim()
             it[walletBalanceToman] = 0L
             it[debtBalanceToman] = 0L
@@ -406,6 +407,7 @@ class MemberAndPlanService(private val database: Database) {
             emergencyContactName = this[MembersTable.emergencyContactName],
             emergencyContactPhone = this[MembersTable.emergencyContactPhone],
             photoPath = this[MembersTable.photoPath],
+            hasPhoto = !this[MembersTable.photoFilename].isNullOrBlank(),
             notes = this[MembersTable.notes],
             walletBalanceToman = this[MembersTable.walletBalanceToman],
             debtBalanceToman = this[MembersTable.debtBalanceToman],

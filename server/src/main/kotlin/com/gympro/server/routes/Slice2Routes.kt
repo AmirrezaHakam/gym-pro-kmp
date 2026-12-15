@@ -17,6 +17,7 @@ import com.gympro.server.service.IdempotencyService
 import com.gympro.server.service.PosAndInvoiceService
 import com.gympro.server.service.ProductAndInventoryService
 import com.gympro.server.service.WalletService
+import com.gympro.server.sms.SmsService
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
 import io.ktor.server.response.respond
@@ -31,6 +32,7 @@ fun Route.registerSlice2Routes(
     productAndInventoryService: ProductAndInventoryService,
     walletService: WalletService,
     posAndInvoiceService: PosAndInvoiceService,
+    smsService: SmsService,
 ) {
     route("/api/v1") {
         authenticate("auth-jwt") {
@@ -74,6 +76,14 @@ fun Route.registerSlice2Routes(
                         call = call,
                         staffId = staff.staffId,
                         successStatus = HttpStatusCode.Created,
+                        afterCommit = { res ->
+                            smsService.notifyDebtSettlement(
+                                memberId = res.member.id,
+                                settledAmountToman = -res.debtEntry.signedAmountToman,
+                                remainingDebtToman = res.member.debtBalanceToman,
+                                staffId = staff.staffId,
+                            )
+                        },
                     ) { req ->
                         walletService.settleDebtInTx(staff.staffId, memberId, req)
                     }

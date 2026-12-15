@@ -32,6 +32,7 @@ data class Member(
     val emergencyContactName: String? = null,
     val emergencyContactPhone: String? = null,
     val photoPath: String? = null,
+    val hasPhoto: Boolean = false,
     val notes: String = "",
     val walletBalanceToman: Long = 0L,
     val debtBalanceToman: Long = 0L,
@@ -412,4 +413,44 @@ data class AuditLog(
     val metadataJson: String,
     val previousHash: String,
     val currentHash: String,
+)
+
+@Serializable
+enum class SmsTemplateType {
+    WELCOME,
+    PAYMENT_RECEIPT,
+    EXPIRY_REMINDER,
+    DEBT_SETTLEMENT,
+    CUSTOM,
+}
+
+@Serializable
+enum class SmsProviderType {
+    MOCK,
+    KAVENEGAR,
+    MELIPAYAMAK,
+    FARAZSMS,
+}
+
+@Serializable
+enum class SmsSendStatus {
+    SENT,
+    MOCK_SENT,
+    FAILED,
+}
+
+@Serializable
+data class SmsLog(
+    val id: String,
+    val memberId: String? = null,
+    val recipientMobile: String,
+    val templateType: SmsTemplateType,
+    val messageBody: String,
+    val provider: SmsProviderType,
+    val status: SmsSendStatus,
+    val providerMessageId: String? = null,
+    val costToman: Long = 0L,
+    val errorMessage: String? = null,
+    val sentByStaffId: String? = null,
+    val createdAtMs: Long,
 )

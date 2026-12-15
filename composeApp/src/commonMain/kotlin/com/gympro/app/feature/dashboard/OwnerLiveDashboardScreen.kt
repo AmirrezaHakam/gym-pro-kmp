@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -32,14 +35,17 @@ import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,10 +74,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gympro.app.platform.buildWhatsAppUrl
+import com.gympro.app.platform.openExternalUrl
 import com.gympro.app.ui.components.EmptyStateView
 import com.gympro.app.ui.components.GymKpiCard
 import com.gympro.app.ui.components.GymSectionCard
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.LoadingStateView
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.format.formatFa
@@ -84,6 +93,8 @@ import com.gympro.app.ui.format.productCategoryLabelFa
 import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
 import com.gympro.data.remote.SocketConnectionState
+import com.gympro.domain.dto.AtRiskMemberDto
+import com.gympro.domain.dto.ChurnRiskReason
 import com.gympro.domain.dto.DailyTrendPointDto
 import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.model.PaymentChannel
@@ -133,6 +144,9 @@ fun OwnerLiveDashboardScreen(
                 state.errorMessage?.let {
                     InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearError)
                 }
+                state.reminderFeedbackMessage?.let {
+                    InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearError)
+                }
 
                 val summary = state.summary
                 if (state.isLoading && summary == null) {
@@ -156,6 +170,8 @@ fun OwnerLiveDashboardScreen(
                     DashboardBody(
                         summary = summary,
                         recentLiveAlerts = state.recentLiveAlerts,
+                        sendingReminderMemberIds = state.sendingReminderMemberIds,
+                        onSendReminder = viewModel::sendChurnReminder,
                         availableWidth = availableWidth,
                         bottomPadding = outerPadding,
                     )
@@ -249,6 +265,8 @@ private data class DashboardKpiSpec(
 private fun DashboardBody(
     summary: OwnerDashboardDto,
     recentLiveAlerts: List<String>,
+    sendingReminderMemberIds: Set<String>,
+    onSendReminder: (AtRiskMemberDto) -> Unit,
     availableWidth: Dp,
     bottomPadding: Dp,
 ) {
@@ -334,6 +352,15 @@ private fun DashboardBody(
             WeeklyTrendChartCard(
                 weeklyTrend = summary.weeklyTrend,
                 isCompact = availableWidth < 600.dp,
+            )
+        }
+
+        item {
+            ChurnRadarSection(
+                atRiskMembers = summary.atRiskMembers,
+                sendingMemberIds = sendingReminderMemberIds,
+                isCompact = availableWidth < 600.dp,
+                onSendReminder = onSendReminder,
             )
         }
 
@@ -837,6 +864,150 @@ private fun ExpiringSubscriptionsSection(
                             )
                         }
                         StatusBadge(text = badgeText, backgroundColor = badgeBg, contentColor = badgeFg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChurnRadarSection(
+    atRiskMembers: List<AtRiskMemberDto>,
+    sendingMemberIds: Set<String>,
+    isCompact: Boolean,
+    onSendReminder: (AtRiskMemberDto) -> Unit,
+) {
+    GymSectionCard(
+        title = "رادار ریزش اعضا (اعضای در معرض خروج)",
+        icon = Icons.Default.PersonSearch,
+        iconTint = if (atRiskMembers.isEmpty()) GymColors.EmeraldFg else GymColors.AmberFg,
+        iconBg = if (atRiskMembers.isEmpty()) GymColors.EmeraldBg else GymColors.AmberBg,
+        trailingHeader = {
+            StatusBadge(
+                text = "${atRiskMembers.size.formatFa()} عضو",
+                backgroundColor = if (atRiskMembers.isEmpty()) GymColors.EmeraldBg else GymColors.AmberBg,
+                contentColor = if (atRiskMembers.isEmpty()) GymColors.EmeraldFg else GymColors.AmberFg,
+            )
+        },
+    ) {
+        if (atRiskMembers.isEmpty()) {
+            SectionEmptyContainer(text = "در حال حاضر عضوی در خطر ریزش (عدم حضور ۱۰+ روز یا انقضای بدون تمدید) شناسایی نشده است.")
+        } else {
+            atRiskMembers.forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+                val isSending = item.memberId in sendingMemberIds
+                val reasonBg = if (item.reason == ChurnRiskReason.EXPIRING_NO_RENEWAL) GymColors.RedBg else GymColors.AmberBg
+                val reasonFg = if (item.reason == ChurnRiskReason.EXPIRING_NO_RENEWAL) GymColors.RedFg else GymColors.AmberFg
+                val detailText = buildString {
+                    append(item.memberMobile.toPersianDigits())
+                    item.daysSinceLastCheckIn?.let { append(" • ${it.formatFa()} روز غیبت") }
+                    item.daysUntilExpiry?.let { append(" • ${it.formatFa()} روز تا انقضا") }
+                    item.lastReminderSentAtMs?.let { append(" • آخرین یادآوری: ${it.formatJalaliDateTime()}") }
+                }
+                val whatsappText = "سلام ${item.memberName} عزیز، منتظر دیدارتان در باشگاه هستیم!"
+                val whatsAppUrl = buildWhatsAppUrl(item.memberMobile, whatsappText)
+
+                if (isCompact) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                item.memberName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatusBadge(item.reason.labelFa(), reasonBg, reasonFg)
+                        }
+                        Text(
+                            detailText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onSendReminder(item) },
+                                enabled = !isSending,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                if (!isSending) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                LoadingButtonContent(isLoading = isSending, label = "پیام یادآوری", loadingLabel = "در حال ارسال...")
+                            }
+                            if (whatsAppUrl != null) {
+                                OutlinedButton(
+                                    onClick = { openExternalUrl(whatsAppUrl) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("واتساپ")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(item.memberName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                StatusBadge(item.reason.labelFa(), reasonBg, reasonFg)
+                            }
+                            Text(
+                                detailText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            onClick = { onSendReminder(item) },
+                            enabled = !isSending,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            if (!isSending) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            LoadingButtonContent(isLoading = isSending, label = "پیام یادآوری", loadingLabel = "ارسال...")
+                        }
+                        if (whatsAppUrl != null) {
+                            OutlinedButton(
+                                onClick = { openExternalUrl(whatsAppUrl) },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("واتساپ")
+                            }
+                        }
                     }
                 }
             }

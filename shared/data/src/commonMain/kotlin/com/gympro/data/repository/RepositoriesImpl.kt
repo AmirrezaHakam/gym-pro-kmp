@@ -9,9 +9,11 @@ import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
+import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
+import com.gympro.domain.dto.BackupVerifyResponse
 import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
@@ -39,8 +41,10 @@ import com.gympro.domain.dto.PinSwitchRequest
 import com.gympro.domain.dto.PosCheckoutRequest
 import com.gympro.domain.dto.RefreshResponse
 import com.gympro.domain.dto.RefreshTokenRequest
+import com.gympro.domain.dto.SendReminderRequest
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.ShiftSummaryDto
+import com.gympro.domain.dto.SmsLogsPageDto
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.dto.StockInRequest
 import com.gympro.domain.dto.SubscriptionWithFreezeDto
@@ -64,8 +68,10 @@ import com.gympro.domain.model.Invoice
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
+import com.gympro.domain.model.Member
 import com.gympro.domain.model.MembershipPlan
 import com.gympro.domain.model.Product
+import com.gympro.domain.model.SmsLog
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.repository.AdminRepository
@@ -78,6 +84,7 @@ import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.PosRepository
 import com.gympro.domain.repository.ProductRepository
 import com.gympro.domain.repository.ReportRepository
+import com.gympro.domain.repository.RetentionSmsRepository
 import com.gympro.domain.repository.ShiftRepository
 import com.gympro.domain.repository.SubscriptionRepository
 import io.ktor.client.HttpClient
@@ -429,6 +436,21 @@ class MemberRepositoryImpl(
     ): Result<PagedResponse<DebtLedgerEntry>> = executeOnline(sessionManager) {
         api.getDebtLedger(memberId, page, pageSize)
     }
+
+    override suspend fun uploadMemberPhoto(
+        memberId: String,
+        imageBytes: ByteArray,
+        contentType: String,
+    ): Result<Member> = executeOnline(sessionManager) {
+        val updated = api.uploadMemberPhoto(memberId, imageBytes, contentType)
+        cache.upsertMember(updated)
+        updated
+    }
+
+    override suspend fun getMemberPhotoBytes(memberId: String): Result<ByteArray?> =
+        executeOnline(sessionManager) {
+            api.getMemberPhotoBytes(memberId)
+        }
 }
 
 class SubscriptionRepositoryImpl(
@@ -548,6 +570,7 @@ class CheckInRepositoryImpl(
                 lockerNumber = result.locker?.lockerNumber,
                 remainingSessions = result.subscription.remainingSessions,
                 effectiveEndsAtMs = result.subscription.effectiveEndsAtMs,
+                hasPhoto = result.hasPhoto,
             )
         )
         result
@@ -912,6 +935,11 @@ class AdminRepositoryImpl(
             api.triggerBackup(idempotencyKey)
         }
 
+    override suspend fun verifyLatestBackup(): Result<BackupVerifyResponse> =
+        executeOnline(sessionManager) {
+            api.verifyLatestBackup()
+        }
+
     override suspend fun getSystemHealth(): Result<SystemHealthDto> =
         executeOnline(sessionManager) {
             api.getSystemHealth()
@@ -942,6 +970,31 @@ class ReportRepositoryImpl(
         toMs: Long?,
     ): Result<String> = executeOnline(sessionManager) {
         api.exportInvoicesCsv(fromMs, toMs)
+    }
+}
+
+class RetentionSmsRepositoryImpl(
+    private val api: GymProApiClient,
+    private val sessionManager: SessionManager,
+) : RetentionSmsRepository {
+
+    override suspend fun getAtRiskMembers(): Result<List<AtRiskMemberDto>> =
+        executeOnline(sessionManager) {
+            api.getAtRiskMembers()
+        }
+
+    override suspend fun sendReminder(
+        request: SendReminderRequest,
+        idempotencyKey: String,
+    ): Result<SmsLog> = executeOnline(sessionManager) {
+        api.sendReminder(request, idempotencyKey)
+    }
+
+    override suspend fun listSmsLogs(
+        page: Int,
+        pageSize: Int,
+    ): Result<SmsLogsPageDto> = executeOnline(sessionManager) {
+        api.listSmsLogs(page, pageSize)
     }
 }
 
