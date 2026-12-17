@@ -26,7 +26,10 @@ data class ServerConfig(
         ?: "./logs",
     val enableBackupScheduler: Boolean = !System.getenv("GYM_BACKUP_SCHEDULER").orEmpty().trim().equals("false", ignoreCase = true),
     val backupIntervalHours: Int = System.getenv("GYM_BACKUP_INTERVAL_HOURS")?.toIntOrNull()?.coerceAtLeast(1) ?: 24,
-    val allowPlaintextBackup: Boolean = System.getenv("GYM_ALLOW_PLAINTEXT_BACKUP")?.trim().toBoolean(),
+    val allowPlaintextBackup: Boolean = resolveAllowPlaintextBackup(
+        env,
+        System.getenv("GYM_ALLOW_PLAINTEXT_BACKUP"),
+    ),
     val corsAllowedOrigins: List<String> = parseOrigins(System.getenv("GYM_CORS_ALLOWED_ORIGINS")),
     val webDir: String? = System.getenv("GYM_WEB_DIR")?.trim()?.takeIf { it.isNotEmpty() },
     val demoSeedEnabled: Boolean = (System.getenv("GYM_DEMO_SEED") ?: "false").toBoolean(),
@@ -39,7 +42,7 @@ data class ServerConfig(
 ) {
     fun isProduction(): Boolean = env.equals("production", ignoreCase = true)
 
-    internal fun permitsPlaintextBackup(): Boolean = env.equals("development", ignoreCase = true) && allowPlaintextBackup
+    internal fun permitsPlaintextBackup(): Boolean = !isProduction() && allowPlaintextBackup
 
     fun validateForStartup() {
         if (isProduction()) {
@@ -94,6 +97,17 @@ data class ServerConfig(
                     return '=' !in key
                 }
                 return (decoded.size >= 32).also { decoded.fill(0) }
+            }
+            return true
+        }
+
+        internal fun resolveAllowPlaintextBackup(env: String, rawFlag: String?): Boolean {
+            if (env.equals("production", ignoreCase = true)) {
+                return false
+            }
+            val flag = rawFlag?.trim()
+            if (!flag.isNullOrEmpty()) {
+                return flag.toBoolean()
             }
             return true
         }

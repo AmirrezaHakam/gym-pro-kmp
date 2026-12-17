@@ -438,6 +438,22 @@ class FinancialUpgradesV120Test {
         assertEquals(120_000L, current.liveExpectedCashToman)
         assertEquals(120_000L, current.shift.expectedCashToman)
         assertVoidAudit(invoice, unpaidToman = 20_000L, settledToman = 30_000L)
+
+        val report = get<FinancialSummaryReportDto>("/api/v1/reports/financial-summary")
+        assertEquals(0L, report.debtChargedToman)
+        assertEquals(30_000L, report.debtSettledToman)
+        assertEquals(30_000L, report.settledCreditRefundedToWalletToman)
+        assertEquals(0L, report.totalOutstandingDebtToman)
+
+        val csv = get<String>("/api/v1/reports/export/financial.csv")
+        assertTrue(
+            csv.lineSequence().any {
+                it.startsWith(
+                    "خلاصه مالی,بدهی تسویه‌شده برگشتی به کیف پول بابت ابطال (تومان),30000,",
+                )
+            },
+            "financial CSV must include the settled credit wallet refund row with 30000: $csv",
+        )
     }
 
     @Test

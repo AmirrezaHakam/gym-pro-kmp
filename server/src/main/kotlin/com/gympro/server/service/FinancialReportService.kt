@@ -7,11 +7,13 @@ import com.gympro.domain.model.ExpenseCategory
 import com.gympro.domain.model.InvoiceStatus
 import com.gympro.domain.model.InvoiceType
 import com.gympro.domain.model.PaymentChannel
+import com.gympro.domain.model.WalletLedgerEntryType
 import com.gympro.server.db.DebtLedgerTable
 import com.gympro.server.db.ExpensesTable
 import com.gympro.server.db.InvoicesTable
 import com.gympro.server.db.MembersTable
 import com.gympro.server.db.PaymentsTable
+import com.gympro.server.db.WalletLedgerTable
 import com.gympro.server.plugins.AppException
 import io.ktor.http.HttpStatusCode
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -20,6 +22,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.select
@@ -89,6 +92,15 @@ class FinancialReportService(
                     (DebtLedgerTable.entryType eq DebtLedgerEntryType.SETTLE_PAYMENT.name)
             }
             .single()[settledTotal] ?: 0L)
+        val refundedSettledTotal = WalletLedgerTable.signedAmountToman.sum()
+        val settledCreditRefundedToWalletToman = WalletLedgerTable.select(refundedSettledTotal)
+            .where {
+                (WalletLedgerTable.createdAtMs greaterEq rangeStart) and
+                    (WalletLedgerTable.createdAtMs lessEq rangeEnd) and
+                    (WalletLedgerTable.entryType eq WalletLedgerEntryType.REFUND.name) and
+                    (WalletLedgerTable.note like "${PosAndInvoiceService.SETTLED_CREDIT_VOID_REFUND_NOTE_PREFIX}%")
+            }
+            .single()[refundedSettledTotal] ?: 0L
         val outstandingTotal = MembersTable.debtBalanceToman.sum()
         val totalOutstandingDebtToman = MembersTable.select(outstandingTotal).single()[outstandingTotal] ?: 0L
 
@@ -123,6 +135,7 @@ class FinancialReportService(
             walletTopUpToman = walletTopUp,
             debtChargedToman = revenueByChannel[PaymentChannel.CREDIT_DEBT] ?: 0L,
             debtSettledToman = debtSettledToman,
+            settledCreditRefundedToWalletToman = settledCreditRefundedToWalletToman,
             totalExpensesToman = totalExpenses,
             netOperatingProfitToman = netOperatingProfit,
             paidInvoiceCount = paidInvoices.size,
@@ -154,6 +167,11 @@ class FinancialReportService(
         addMetric("خلاصه مالی", "شارژ کیف پول (تومان)", summary.walletTopUpToman)
         addMetric("خلاصه مالی", "نسیه ثبت‌شده (تومان)", summary.debtChargedToman)
         addMetric("خلاصه مالی", "بدهی تسویه‌شده (تومان)", summary.debtSettledToman)
+        addMetric(
+            "خلاصه مالی",
+            "بدهی تسویه‌شده برگشتی به کیف پول بابت ابطال (تومان)",
+            summary.settledCreditRefundedToWalletToman,
+        )
         rows += listOf("خلاصه مالی", "کل مانده بدهی فعلی اعضا (تومان)", summary.totalOutstandingDebtToman.toString(), "", "")
         addMetric("خلاصه مالی", "مجموع هزینه‌ها (تومان)", summary.totalExpensesToman)
         addMetric("خلاصه مالی", "سود عملیاتی خالص (تومان)", summary.netOperatingProfitToman)

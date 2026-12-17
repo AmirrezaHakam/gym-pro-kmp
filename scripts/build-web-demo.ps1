@@ -130,11 +130,11 @@ function New-TestReportMarkdown {
     }
 
     $md = New-Object 'System.Collections.Generic.List[string]'
-    $md.Add("# GymPro v1.4.0 - Automated Test Report")
+    $md.Add("# GymPro v1.5.0 - Automated Test Report")
     $md.Add("")
     $md.Add("| Field | Value |")
     $md.Add("| --- | --- |")
-    $md.Add("| Release | GymPro v1.4.0 |")
+    $md.Add("| Release | GymPro v1.5.0 |")
     $md.Add("| Build timestamp (UTC) | $generatedUtc |")
     $md.Add("| Test Gradle command | ``$TestGradleCommand`` |")
     $md.Add("| Build Gradle command | ``$BuildGradleCommand`` |")
@@ -282,7 +282,7 @@ try {
     }
 
     $PackageDir = Join-Path $RepoRoot "build\web-demo-package"
-    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.4.0.zip"
+    $ZipPath = Join-Path $RepoRoot "build\gympro-web-demo-v1.5.0.zip"
     $RuntimeDir = Join-Path $PackageDir "runtime"
 
     Write-Host "==> 2/5 Assembling $PackageDir ..."
@@ -313,14 +313,14 @@ try {
 
     # Use pure-ASCII \uXXXX escapes so Windows PowerShell 5.1 never produces UTF-8/CP1252 mojibake
     $DemoCredentialsTemplate = @'
-GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.4.0)
+GymPro Admin \u2014 Web Demo Credentials & Guided Tour (v1.5.0)
 ===========================================================
 
-\u0645\u062D\u062F\u0648\u062F\u0647 \u0627\u06CC\u0646 \u0628\u0633\u062A\u0647 (Release Scope \u2014 v1.4.0):
+\u0645\u062D\u062F\u0648\u062F\u0647 \u0627\u06CC\u0646 \u0628\u0633\u062A\u0647 (Release Scope \u2014 v1.5.0):
 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u06CC\u06A9 \u0628\u0633\u062A\u0647 \u0642\u0627\u0628\u0644\u200C\u062D\u0645\u0644 \u0648 \u0645\u0633\u062A\u0642\u0644 \u0633\u0631\u0648\u0631 + \u067E\u0646\u0644 \u0648\u0628 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0648 \u067E\u0630\u06CC\u0631\u0634 \u0628\u0631\u0627\u06CC \u0648\u06CC\u0646\u062F\u0648\u0632 (Windows Portable Server & Web Bundle) \u0647\u0645\u0631\u0627\u0647 \u0628\u0627 JRE \u062F\u0627\u062E\u0644\u06CC \u0627\u0633\u062A \u0648 \u0646\u06CC\u0627\u0632\u06CC \u0628\u0647 \u0646\u0635\u0628 \u062C\u0627\u0648\u0627 \u0646\u062F\u0627\u0631\u062F.
 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u06A9\u0644\u0627\u06CC\u0646\u062A \u0628\u0648\u0645\u06CC (Next Milestone): \u062E\u0631\u0648\u062C\u06CC \u0646\u0635\u0627\u0628 \u0648\u06CC\u0646\u062F\u0648\u0632 (.msi / Auto-Updater) \u0648 \u0641\u0627\u06CC\u0644 \u0646\u0635\u0628\u06CC \u0627\u0646\u062F\u0631\u0648\u06CC\u062F (.apk\u060C \u06A9\u0647 \u06A9\u0627\u0645\u067E\u0627\u06CC\u0644 :composeApp:assembleDebug \u0622\u0646 \u062F\u0631 \u0628\u06CC\u0644\u062F \u062A\u0627\u06CC\u06CC\u062F \u0634\u062F\u0647 \u0627\u0633\u062A) \u062F\u0631 \u0641\u0627\u0632 \u0628\u0639\u062F\u06CC \u0628\u0633\u062A\u0647\u200C\u0628\u0646\u062F\u06CC \u06A9\u0644\u0627\u06CC\u0646\u062A \u0627\u0631\u0627\u0626\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.
 
-Verifiable Test Evidence (v1.4.0):
+Verifiable Test Evidence (v1.5.0):
 - TEST-REPORT.md in this package root lists every automated test class and test
   case, exact counts, 0 failures / 0 errors, durations, and client build status.
 - tools/stress_test_gympro.py plus tools/README-STRESS-TEST.txt run the HTTP and
@@ -351,6 +351,9 @@ Pre-Seeded Demo State:
 - 7 Persian Members (2 checked in using lockers M-01 & M-02, 1 frozen, 2 expiring soon, 1 expired)
 - 1 Low-Stock Alert ("\u067E\u0631\u0648\u062A\u0626\u06CC\u0646 \u0628\u0627\u0631 \u0634\u06A9\u0644\u0627\u062A\u06CC", stock 3 / min alert 5)
 - 1 Split POS Sale (130,000 Cash + 200,000 POS Card) & 1 Cash Expense (150,000 Toman)
+
+Financial Note - Voiding a Settled Credit Invoice:
+\u0627\u06AF\u0631 \u0641\u0627\u06A9\u062A\u0648\u0631 \u0646\u0633\u06CC\u0647\u200C\u0627\u06CC \u06A9\u0647 \u0628\u062E\u0634\u06CC \u06CC\u0627 \u062A\u0645\u0627\u0645 \u0622\u0646 \u062A\u0633\u0648\u06CC\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A \u0627\u0628\u0637\u0627\u0644 \u0634\u0648\u062F\u060C \u0645\u0628\u0627\u0644\u063A \u0646\u0642\u062F\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A\u200C\u0634\u062F\u0647 \u062F\u0631 \u0635\u0646\u062F\u0648\u0642 \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u062F \u0648 \u0628\u062E\u0634 \u062A\u0633\u0648\u06CC\u0647\u200C\u0634\u062F\u0647 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062E\u0648\u062F\u06A9\u0627\u0631 \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0639\u0636\u0648 \u0628\u0627 \u0646\u0648\u0639 \u062A\u0631\u0627\u06A9\u0646\u0634 REFUND \u0628\u0631\u06AF\u0634\u062A \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 \u0628\u0627\u0634\u06AF\u0627\u0647 \u0628\u062E\u0648\u0627\u0647\u062F \u067E\u0648\u0644 \u0646\u0642\u062F \u0631\u0627 \u0628\u0647 \u0639\u0636\u0648 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u060C \u06A9\u0627\u0631\u06A9\u0646\u0627\u0646 \u0628\u0627\u06CC\u062F \u06CC\u06A9 \u067E\u0631\u062F\u0627\u062E\u062A \u0646\u0642\u062F\u06CC/\u062A\u0633\u0648\u06CC\u0647 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u062B\u0628\u062A \u06A9\u0646\u0646\u062F.
 
 5-Step Guided Tour:
 1. Dashboard Live Sync:
@@ -410,7 +413,7 @@ Pre-Seeded Demo State:
     New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "stress_test_gympro.py") -Destination (Join-Path $ToolsDir "stress_test_gympro.py") -Force
     $StressTestReadme = @'
-GymPro v1.4.0 - HTTP + WebSocket Stress Test
+GymPro v1.5.0 - HTTP + WebSocket Stress Test
 ============================================
 
 This tool exercises the running demo server: REST reads (dashboard, members,

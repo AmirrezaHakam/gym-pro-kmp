@@ -1,3 +1,4 @@
+import java.io.File
 import java.time.Instant
 
 plugins {
@@ -7,10 +8,22 @@ plugins {
 }
 
 group = "com.gympro.server"
-version = "1.4.0"
+version = "1.5.0"
 
 application {
     mainClass.set("com.gympro.server.ApplicationKt")
+}
+
+tasks.named<JavaExec>("run") {
+    environment("GYM_DEMO_SEED", "true")
+    environment("GYM_ALLOW_PLAINTEXT_BACKUP", "true")
+    val wasmDistRoot = rootProject.file("composeApp/build/dist/wasmJs")
+    val webDir = listOf("productionExecutable", "developmentExecutable")
+        .map { File(wasmDistRoot, it) }
+        .firstOrNull { File(it, "index.html").isFile }
+    if (webDir != null) {
+        environment("GYM_WEB_DIR", webDir.absolutePath)
+    }
 }
 
 kotlin {

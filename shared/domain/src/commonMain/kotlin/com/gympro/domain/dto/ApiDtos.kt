@@ -420,6 +420,7 @@ data class FinancialSummaryReportDto(
     val walletTopUpToman: Long,
     val debtChargedToman: Long,
     val debtSettledToman: Long,
+    val settledCreditRefundedToWalletToman: Long = 0L,
     val totalExpensesToman: Long,
     val netOperatingProfitToman: Long,
     val paidInvoiceCount: Int,

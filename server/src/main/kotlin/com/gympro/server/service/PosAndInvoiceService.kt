@@ -674,7 +674,7 @@ class PosAndInvoiceService(
                 (walletAfterDirectReversalToman - member.walletBalanceToman) to
                     "برگشت تراکنش کیف پول بابت ابطال ${existing.invoiceNumber}: $reason",
                 settledCreditRefundedToWalletToman to
-                    "بازگشت مبلغ تسویه‌شده بابت ابطال فاکتور نسیه ${existing.invoiceNumber}",
+                    "${SETTLED_CREDIT_VOID_REFUND_NOTE_PREFIX} ${existing.invoiceNumber}",
             ).filter { (amountToman, _) -> amountToman != 0L }
 
             var walletBalanceToman = member.walletBalanceToman
@@ -867,6 +867,9 @@ class PosAndInvoiceService(
     }
 
     companion object {
+        const val SETTLED_CREDIT_VOID_REFUND_NOTE_PREFIX =
+            "بازگشت مبلغ تسویه‌شده بابت ابطال فاکتور نسیه"
+
         fun ResultRow.toInvoiceItem(): InvoiceItem = InvoiceItem(
             id = this[InvoiceItemsTable.id],
             invoiceId = this[InvoiceItemsTable.invoiceId],

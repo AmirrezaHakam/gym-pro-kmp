@@ -12,6 +12,7 @@ import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -160,6 +161,24 @@ class ServerConfigTest {
         for (validKey in listOf(encoded, encoded.trimEnd('='), "0123456789abcdef".repeat(4), "a passphrase with at least 32 characters")) {
             config.copy(backupEncryptionKey = validKey).validateForStartup()
         }
+    }
+
+    @Test
+    fun `development permits plaintext backups unless explicitly disabled`() {
+        assertTrue(ServerConfig(env = "development", allowPlaintextBackup = true).permitsPlaintextBackup())
+        assertFalse(ServerConfig(env = "development", allowPlaintextBackup = false).permitsPlaintextBackup())
+        assertTrue(ServerConfig.resolveAllowPlaintextBackup("development", null))
+        assertTrue(ServerConfig.resolveAllowPlaintextBackup("development", "   "))
+        assertTrue(ServerConfig.resolveAllowPlaintextBackup("staging", null))
+        assertTrue(ServerConfig.resolveAllowPlaintextBackup("development", "true"))
+        assertFalse(ServerConfig.resolveAllowPlaintextBackup("development", "false"))
+        assertFalse(ServerConfig.resolveAllowPlaintextBackup("production", null))
+        assertFalse(ServerConfig.resolveAllowPlaintextBackup("production", "true"))
+    }
+
+    @Test
+    fun `production never permits plaintext backups even when explicitly requested`() {
+        assertFalse(tempProdConfig().copy(allowPlaintextBackup = true).permitsPlaintextBackup())
     }
 
     @Test

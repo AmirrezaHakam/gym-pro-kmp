@@ -306,7 +306,7 @@ class ConcurrencyAndRecoveryTest {
         }
 
     @Test
-    fun `manual backup without a key is denied in development by default`() =
+    fun `manual backup without a key is denied when plaintext backups are explicitly disabled`() =
         testApplication {
             val config = tempConfig().copy(allowPlaintextBackup = false)
             application { gymProModule(config) }
@@ -320,6 +320,27 @@ class ConcurrencyAndRecoveryTest {
             assertEquals(HttpStatusCode.InternalServerError, response.status)
             assertEquals("BACKUP_KEY_REQUIRED", response.body<ApiErrorResponse>().error.code)
             assertFalse(File(config.backupDir).exists())
+        }
+
+    @Test
+    fun `manual backup without a key succeeds with plaintext when plaintext backups are enabled`() =
+        testApplication {
+            val config = tempConfig().copy(allowPlaintextBackup = true)
+            application { gymProModule(config) }
+            val client = jsonClient()
+            val ownerToken = client.login("owner", "OwnerPassword123").accessToken
+
+            val response = client.post("/api/v1/admin/backup") {
+                header(HttpHeaders.Authorization, "Bearer $ownerToken")
+                header("Idempotency-Key", UUID.randomUUID().toString())
+            }
+            assertEquals(HttpStatusCode.Created, response.status)
+            val backup = response.body<BackupResponse>()
+            assertFalse(backup.encrypted)
+            assertTrue(backup.filename.endsWith(".db"))
+            val backupFile = File(config.backupDir, backup.filename)
+            assertTrue(backupFile.isFile)
+            assertEquals(backupFile.length(), backup.sizeBytes)
         }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
