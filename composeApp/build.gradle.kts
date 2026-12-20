@@ -1,4 +1,3 @@
-import java.util.Properties
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -88,30 +87,28 @@ android {
         applicationId = "com.gympro.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.5.1"
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-    val keystorePropertiesFile = rootProject.file("keystore.properties")
-    val hasReleaseKeystore = keystorePropertiesFile.isFile
-    val keystoreProperties = Properties().apply {
-        if (hasReleaseKeystore) {
-            keystorePropertiesFile.inputStream().use(::load)
-        }
-    }
+    fun signingValue(name: String): String? =
+        providers.environmentVariable(name).orElse(providers.gradleProperty(name)).orNull
+            ?.takeIf { it.isNotBlank() }
 
-    if (hasReleaseKeystore) {
-        signingConfigs {
-            create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-            }
+    val keystore = signingValue("GYM_ANDROID_KEYSTORE_PATH")?.let { rootProject.file(it) }
+    val keystorePassword = signingValue("GYM_ANDROID_KEYSTORE_PASSWORD")
+    val releaseAlias = signingValue("GYM_ANDROID_KEY_ALIAS")
+    val releasePassword = signingValue("GYM_ANDROID_KEY_PASSWORD")
+    if (keystore?.isFile == true && keystorePassword != null && releaseAlias != null && releasePassword != null) {
+        signingConfigs.create("release") {
+            storeFile = keystore
+            storePassword = keystorePassword
+            keyAlias = releaseAlias
+            keyPassword = releasePassword
         }
     }
 
@@ -122,9 +119,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (hasReleaseKeystore) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
@@ -139,7 +134,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "GymProAdmin"
-            packageVersion = "1.5.0"
+            packageVersion = "1.5.1"
             vendor = "GymPro"
             description = "مدیریت باشگاه بدنسازی (GymPro Admin)"
             modules(

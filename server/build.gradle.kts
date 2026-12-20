@@ -8,15 +8,20 @@ plugins {
 }
 
 group = "com.gympro.server"
-version = "1.5.0"
+version = "1.5.1"
 
 application {
     mainClass.set("com.gympro.server.ApplicationKt")
 }
 
 tasks.named<JavaExec>("run") {
-    environment("GYM_DEMO_SEED", "true")
-    environment("GYM_ALLOW_PLAINTEXT_BACKUP", "true")
+    val mode = providers.environmentVariable("GYM_ENV").getOrElse("development")
+    if (mode.equals("development", ignoreCase = true)) {
+        environment.putIfAbsent("GYM_DEMO_SEED", "true")
+        if ("GYM_BACKUP_ENCRYPTION_KEY" !in environment) {
+            environment.putIfAbsent("GYM_ALLOW_PLAINTEXT_BACKUP", "true")
+        }
+    }
     val wasmDistRoot = rootProject.file("composeApp/build/dist/wasmJs")
     val webDir = listOf("productionExecutable", "developmentExecutable")
         .map { File(wasmDistRoot, it) }

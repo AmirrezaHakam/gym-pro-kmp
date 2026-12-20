@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keep LF line endings for Git Bash on Windows.
+set -e
+
+printf '%s\n' '[pre-commit] Running domain Android lint and JVM tests...'
+sh ./gradlew :shared:domain:lintDebug :shared:domain:jvmTest --console=plain
+printf '%s\n' '[pre-commit] Passed.'

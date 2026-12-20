@@ -164,13 +164,19 @@ class ServerConfigTest {
     }
 
     @Test
-    fun `development permits plaintext backups unless explicitly disabled`() {
+    fun `only development with explicit opt-in permits plaintext backups`() {
         assertTrue(ServerConfig(env = "development", allowPlaintextBackup = true).permitsPlaintextBackup())
         assertFalse(ServerConfig(env = "development", allowPlaintextBackup = false).permitsPlaintextBackup())
-        assertTrue(ServerConfig.resolveAllowPlaintextBackup("development", null))
-        assertTrue(ServerConfig.resolveAllowPlaintextBackup("development", "   "))
-        assertTrue(ServerConfig.resolveAllowPlaintextBackup("staging", null))
+        for (flag in listOf(null, "   ", "1", "yes", "invalid")) {
+            assertFalse(ServerConfig.resolveAllowPlaintextBackup("development", flag))
+        }
+        for (mode in listOf("demo", "staging", "unknown")) {
+            assertFalse(ServerConfig.resolveAllowPlaintextBackup(mode, null))
+            assertFalse(ServerConfig.resolveAllowPlaintextBackup(mode, "true"))
+            assertFalse(ServerConfig(env = mode, allowPlaintextBackup = true).permitsPlaintextBackup())
+        }
         assertTrue(ServerConfig.resolveAllowPlaintextBackup("development", "true"))
+        assertTrue(ServerConfig.resolveAllowPlaintextBackup("DEVELOPMENT", " TRUE "))
         assertFalse(ServerConfig.resolveAllowPlaintextBackup("development", "false"))
         assertFalse(ServerConfig.resolveAllowPlaintextBackup("production", null))
         assertFalse(ServerConfig.resolveAllowPlaintextBackup("production", "true"))

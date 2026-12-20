@@ -42,7 +42,7 @@ data class ServerConfig(
 ) {
     fun isProduction(): Boolean = env.equals("production", ignoreCase = true)
 
-    internal fun permitsPlaintextBackup(): Boolean = !isProduction() && allowPlaintextBackup
+    internal fun permitsPlaintextBackup(): Boolean = isDevelopment(env) && allowPlaintextBackup
 
     fun validateForStartup() {
         if (isProduction()) {
@@ -101,16 +101,10 @@ data class ServerConfig(
             return true
         }
 
-        internal fun resolveAllowPlaintextBackup(env: String, rawFlag: String?): Boolean {
-            if (env.equals("production", ignoreCase = true)) {
-                return false
-            }
-            val flag = rawFlag?.trim()
-            if (!flag.isNullOrEmpty()) {
-                return flag.toBoolean()
-            }
-            return true
-        }
+        private fun isDevelopment(env: String) = env.equals("development", ignoreCase = true)
+
+        internal fun resolveAllowPlaintextBackup(env: String, rawFlag: String?): Boolean =
+            isDevelopment(env) && rawFlag?.trim().toBoolean()
 
         fun parseOrigins(raw: String?): List<String> =
             raw.orEmpty()

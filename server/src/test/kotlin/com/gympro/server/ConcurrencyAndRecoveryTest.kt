@@ -306,9 +306,18 @@ class ConcurrencyAndRecoveryTest {
         }
 
     @Test
+    fun `keyless manual backups fail closed by default in development and demo`() {
+        assertBackupKeyRequired(tempConfig())
+        assertBackupKeyRequired(tempConfig().copy(demoSeedEnabled = true))
+        assertBackupKeyRequired(tempConfig().copy(env = "demo", demoSeedEnabled = true))
+    }
+
+    @Test
     fun `manual backup without a key is denied when plaintext backups are explicitly disabled`() =
+        assertBackupKeyRequired(tempConfig().copy(allowPlaintextBackup = false))
+
+    private fun assertBackupKeyRequired(config: ServerConfig) =
         testApplication {
-            val config = tempConfig().copy(allowPlaintextBackup = false)
             application { gymProModule(config) }
             val client = jsonClient()
             val ownerToken = client.login("owner", "OwnerPassword123").accessToken

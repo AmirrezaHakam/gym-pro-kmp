@@ -184,7 +184,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch-gympro.ps1"
 
     Assert-StagingClean -StagingRoot $StagingDir -WebRoot $StagingWebDir
 
-    $MsiOut = Join-Path $InstallersDir "GymPro-1.5.0.msi"
+    $MsiOut = Join-Path $InstallersDir "GymPro-1.5.1.msi"
     $AppImageOut = Join-Path $InstallersDir "GymPro"
     if ($Type -eq "msi" -and (Test-Path -LiteralPath $MsiOut)) {
         Remove-Item -LiteralPath $MsiOut -Force
@@ -197,7 +197,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch-gympro.ps1"
     $jpackageArgs = @(
         "--type", $Type,
         "--name", "GymPro",
-        "--app-version", "1.5.0",
+        "--app-version", "1.5.1",
         "--vendor", "GymPro",
         "--description", "GymPro Gym Management System",
         "--input", $StagingDir,
