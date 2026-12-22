@@ -1,13 +1,12 @@
 package com.gympro.app.feature.shell
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,37 +15,45 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -59,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,11 +95,16 @@ import com.gympro.app.feature.settings.SettingsViewModel
 import com.gympro.app.feature.shift.ShiftReconcileScreen
 import com.gympro.app.feature.shift.ShiftViewModel
 import com.gympro.app.ui.components.InlineMessageBanner
+import com.gympro.app.ui.components.LoadingButtonContent
 import com.gympro.app.ui.components.OfflineBanner
 import com.gympro.app.ui.components.StatusBadge
 import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.labelFa
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.app.ui.theme.GymElevation
+import com.gympro.app.ui.theme.GymRadii
+import com.gympro.app.ui.theme.GymSpacing
+import com.gympro.app.ui.theme.withTabularNums
 import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
@@ -136,19 +149,19 @@ fun MainShell(
         add(MainDestination.SHIFT)
         add(MainDestination.SETTINGS)
     }
-    val compactBottomDestinations = buildList {
-        if (canViewDashboard) add(MainDestination.DASHBOARD)
+
+    val primaryMobileDestinations = buildList {
         add(MainDestination.GATE_KIOSK)
-        add(MainDestination.CHECK_IN)
         add(MainDestination.LOCKERS)
         add(MainDestination.MEMBERS)
-        add(MainDestination.POS)
         add(MainDestination.SHIFT)
     }
+    val overflowMobileDestinations = railDestinations.filterNot { it in primaryMobileDestinations }
 
     var selectedDestination by rememberSaveable {
-        mutableStateOf(if (canViewDashboard) MainDestination.DASHBOARD else MainDestination.CHECK_IN)
+        mutableStateOf(if (canViewDashboard) MainDestination.DASHBOARD else MainDestination.GATE_KIOSK)
     }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     if (staff.mustChangePassword) {
         Box(
@@ -170,7 +183,7 @@ fun MainShell(
 
     LaunchedEffect(staff.id, staff.mustChangePassword, canViewDashboard) {
         if (!canViewDashboard && selectedDestination == MainDestination.DASHBOARD) {
-            selectedDestination = MainDestination.CHECK_IN
+            selectedDestination = MainDestination.GATE_KIOSK
         }
         shellViewModel.refreshShift()
     }
@@ -199,28 +212,25 @@ fun MainShell(
                 )
                 if (isOffline) OfflineBanner()
                 shellState.bannerMessage?.let { msg ->
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        InlineMessageBanner(message = msg, isError = shellState.bannerIsError, onDismiss = shellViewModel::clearBanner)
+                    Box(Modifier.padding(horizontal = GymSpacing.md, vertical = GymSpacing.compact)) {
+                        InlineMessageBanner(
+                            message = msg,
+                            isError = shellState.bannerIsError,
+                            onDismiss = shellViewModel::clearBanner,
+                        )
                     }
                 }
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(thickness = GymElevation.border, color = MaterialTheme.colorScheme.outlineVariant)
 
                 Row(modifier = Modifier.fillMaxSize()) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
-                        Spacer(Modifier.size(12.dp))
-                        railDestinations.forEach { dest ->
-                            NavigationRailItem(
-                                selected = selectedDestination == dest,
-                                onClick = { selectedDestination = dest },
-                                icon = { Icon(dest.icon, contentDescription = dest.labelFa) },
-                                label = { Text(dest.labelFa) },
-                            )
-                        }
-                    }
-                    VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    // Stitch RTL start-edge sidebar (right edge in RTL)
+                    RtlNavigationSidebar(
+                        destinations = railDestinations,
+                        selectedDestination = selectedDestination,
+                        isOffline = isOffline,
+                        onSelect = { selectedDestination = it },
+                    )
+                    VerticalDivider(thickness = GymElevation.border, color = MaterialTheme.colorScheme.outlineVariant)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -231,6 +241,7 @@ fun MainShell(
                             destination = selectedDestination,
                             staff = staff,
                             expanded = true,
+                            isOffline = isOffline,
                             dashboardViewModel = dashboardViewModel,
                             gateKioskViewModel = gateKioskViewModel,
                             checkInViewModel = checkInViewModel,
@@ -264,18 +275,25 @@ fun MainShell(
                         )
                         if (isOffline) OfflineBanner()
                         shellState.bannerMessage?.let { msg ->
-                            Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                InlineMessageBanner(message = msg, isError = shellState.bannerIsError, onDismiss = shellViewModel::clearBanner)
+                            Box(Modifier.padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xxs)) {
+                                InlineMessageBanner(
+                                    message = msg,
+                                    isError = shellState.bannerIsError,
+                                    onDismiss = shellViewModel::clearBanner,
+                                )
                             }
                         }
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        HorizontalDivider(thickness = GymElevation.border, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 },
                 bottomBar = {
                     Column {
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            compactBottomDestinations.forEach { dest ->
+                        HorizontalDivider(thickness = GymElevation.border, color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = GymElevation.none,
+                        ) {
+                            primaryMobileDestinations.forEach { dest ->
                                 NavigationBarItem(
                                     selected = selectedDestination == dest,
                                     onClick = { selectedDestination = dest },
@@ -283,11 +301,73 @@ fun MainShell(
                                     label = {
                                         Text(
                                             text = dest.labelFa,
+                                            style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
+                            if (overflowMobileDestinations.isNotEmpty()) {
+                                val isOverflowSelected = selectedDestination in overflowMobileDestinations
+                                NavigationBarItem(
+                                    selected = isOverflowSelected,
+                                    onClick = { showMoreMenu = true },
+                                    icon = {
+                                        Box {
+                                            Icon(Icons.Default.MoreHoriz, contentDescription = "بیشتر")
+                                            DropdownMenu(
+                                                expanded = showMoreMenu,
+                                                onDismissRequest = { showMoreMenu = false },
+                                            ) {
+                                                overflowMobileDestinations.forEach { dest ->
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = dest.labelFa,
+                                                                fontWeight = if (selectedDestination == dest) {
+                                                                    FontWeight.Bold
+                                                                } else {
+                                                                    FontWeight.Normal
+                                                                },
+                                                            )
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(dest.icon, contentDescription = null)
+                                                        },
+                                                        onClick = {
+                                                            selectedDestination = dest
+                                                            showMoreMenu = false
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (isOverflowSelected) selectedDestination.labelFa else "بیشتر",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
                                 )
                             }
                         }
@@ -299,6 +379,7 @@ fun MainShell(
                         destination = selectedDestination,
                         staff = staff,
                         expanded = false,
+                        isOffline = isOffline,
                         dashboardViewModel = dashboardViewModel,
                         gateKioskViewModel = gateKioskViewModel,
                         checkInViewModel = checkInViewModel,
@@ -337,10 +418,118 @@ fun MainShell(
 }
 
 @Composable
+private fun RtlNavigationSidebar(
+    destinations: List<MainDestination>,
+    selectedDestination: MainDestination,
+    isOffline: Boolean,
+    onSelect: (MainDestination) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .width(220.dp)
+            .fillMaxHeight(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(GymSpacing.md),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.compact),
+            ) {
+                destinations.forEach { dest ->
+                    val selected = selectedDestination == dest
+                    Surface(
+                        onClick = { onSelect(dest) },
+                        shape = RoundedCornerShape(GymRadii.control),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        contentColor = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GymSpacing.minTouchTarget),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GymSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = dest.icon,
+                                contentDescription = dest.labelFa,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = dest.labelFa,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.xs)) {
+                HorizontalDivider(
+                    thickness = GymElevation.border,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Spacer(Modifier.height(GymSpacing.xxs))
+                Text(
+                    text = "وضعیت اتصال گیت",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(GymRadii.control),
+                    color = if (isOffline) GymColors.WarningContainer else GymColors.SuccessContainer,
+                    contentColor = if (isOffline) GymColors.OnWarningContainer else GymColors.OnSuccessContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GymSpacing.compact),
+                    ) {
+                        Icon(
+                            imageVector = if (isOffline) Icons.Default.CloudOff else Icons.Default.Sensors,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = if (isOffline) "حالت آفلاین" else "گیت ورودی متصل",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DestinationContent(
     destination: MainDestination,
     staff: StaffSummaryDto,
     expanded: Boolean,
+    isOffline: Boolean,
     dashboardViewModel: DashboardViewModel,
     gateKioskViewModel: GateKioskViewModel,
     checkInViewModel: CheckInViewModel,
@@ -360,6 +549,8 @@ private fun DestinationContent(
         MainDestination.GATE_KIOSK -> GateKioskScreen(
             viewModel = gateKioskViewModel,
             expanded = expanded,
+            isOffline = isOffline,
+            showOfflineBanner = false,
         )
         MainDestination.CHECK_IN -> CheckInScreen(
             viewModel = checkInViewModel,
@@ -370,6 +561,8 @@ private fun DestinationContent(
         MainDestination.LOCKERS -> LockerGridScreen(
             viewModel = lockerGridViewModel,
             expanded = expanded,
+            isOffline = isOffline,
+            showOfflineBanner = false,
         )
         MainDestination.MEMBERS -> MembersScreen(
             viewModel = membersViewModel,
@@ -419,37 +612,60 @@ private fun PersistentOperatorShiftBar(
         val headerModifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(
+                horizontal = if (isExpanded) GymSpacing.section else GymSpacing.md,
+                vertical = GymSpacing.item,
+            )
 
         if (isCompactHeader) {
             Column(
                 modifier = headerModifier,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.xs),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = staff.fullName,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = staff.role.labelFa(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = RoundedCornerShape(GymRadii.card),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.FitnessCenter,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = staff.fullName,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = staff.role.labelFa(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(GymSpacing.xxs),
                     ) {
                         if (canPinSwitch) {
                             IconButton(onClick = onPinSwitch) {
@@ -479,7 +695,7 @@ private fun PersistentOperatorShiftBar(
                             Icon(
                                 Icons.AutoMirrored.Filled.Logout,
                                 contentDescription = "خروج از حساب",
-                                tint = GymColors.RedFg,
+                                tint = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
@@ -487,27 +703,30 @@ private fun PersistentOperatorShiftBar(
 
                 if (shift != null) {
                     Surface(
-                        color = GymColors.EmeraldBg,
-                        shape = RoundedCornerShape(8.dp),
+                        color = GymColors.SuccessContainer,
+                        contentColor = GymColors.OnSuccessContainer,
+                        shape = RoundedCornerShape(GymRadii.control),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             text = "شیفت باز • ${shift.liveExpectedCashToman.formatToman()}",
-                            color = GymColors.EmeraldFg,
-                            style = MaterialTheme.typography.labelMedium,
+                            color = GymColors.OnSuccessContainer,
+                            style = MaterialTheme.typography.labelMedium.withTabularNums(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xs),
                         )
                     }
                 } else {
                     Button(
                         onClick = onOpenShift,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(GymRadii.control),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                     ) {
                         Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(GymSpacing.compact))
                         Text("باز کردن شیفت")
                     }
                 }
@@ -520,34 +739,75 @@ private fun PersistentOperatorShiftBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.sm),
                 ) {
+                    // Stitch brand mark
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = RoundedCornerShape(GymRadii.card),
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.FitnessCenter,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                     Column {
-                        Text(staff.fullName, style = MaterialTheme.typography.titleSmall)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                        ) {
+                            Text(
+                                text = "جیم‌پرو",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            StatusBadge(
+                                text = "v1.5",
+                                backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
                         Text(
-                            staff.role.labelFa(),
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "${staff.fullName} • ${staff.role.labelFa()}",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     if (shift != null) {
-                        StatusBadge(
-                            text = if (isExpanded) {
-                                "شیفت باز: ${shift.shift.title} • صندوق: ${shift.liveExpectedCashToman.formatToman()}"
-                            } else {
-                                "شیفت باز • ${shift.liveExpectedCashToman.formatToman()}"
-                            },
-                            backgroundColor = GymColors.EmeraldBg,
-                            contentColor = GymColors.EmeraldFg,
-                        )
+                        Surface(
+                            color = GymColors.SuccessContainer,
+                            contentColor = GymColors.OnSuccessContainer,
+                            shape = RoundedCornerShape(GymRadii.banner),
+                            border = BorderStroke(GymElevation.border, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Text(
+                                text = if (isExpanded) {
+                                    "شیفت باز: ${shift.shift.title} • ${shift.liveExpectedCashToman.formatToman()}"
+                                } else {
+                                    "شیفت باز • ${shift.liveExpectedCashToman.formatToman()}"
+                                },
+                                style = MaterialTheme.typography.labelLarge.withTabularNums(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xs),
+                            )
+                        }
                     } else {
                         Button(
                             onClick = onOpenShift,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(GymRadii.control),
+                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                         ) {
                             Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(GymSpacing.xxs))
                             Text("باز کردن شیفت")
                         }
                     }
@@ -555,19 +815,20 @@ private fun PersistentOperatorShiftBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
                 ) {
                     if (canPinSwitch) {
                         OutlinedButton(
                             onClick = onPinSwitch,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(GymRadii.control),
+                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                         ) {
                             Icon(
                                 Icons.Default.SwitchAccount,
                                 contentDescription = "تغییر سریع اپراتور با پین",
                                 modifier = Modifier.size(18.dp),
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(GymSpacing.xxs))
                             Text(if (isExpanded) "تغییر اپراتور (PIN)" else "تغییر اپراتور")
                         }
                     }
@@ -591,7 +852,7 @@ private fun PersistentOperatorShiftBar(
                         Icon(
                             Icons.AutoMirrored.Filled.Logout,
                             contentDescription = "خروج از حساب",
-                            tint = GymColors.RedFg,
+                            tint = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -610,9 +871,10 @@ private fun OpenShiftDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (!state.isSubmitting) onDismiss() },
+        shape = RoundedCornerShape(GymRadii.sheet),
         title = { Text("باز کردن شیفت جدید") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.item)) {
                 state.dialogError?.let {
                     InlineMessageBanner(message = it, isError = true)
                 }
@@ -643,9 +905,10 @@ private fun OpenShiftDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isSubmitting,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
-                com.gympro.app.ui.components.LoadingButtonContent(
+                LoadingButtonContent(
                     isLoading = state.isSubmitting,
                     label = "شروع شیفت",
                 )
@@ -655,7 +918,7 @@ private fun OpenShiftDialog(
             TextButton(
                 onClick = onDismiss,
                 enabled = !state.isSubmitting,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Text("انصراف")
             }
@@ -673,9 +936,10 @@ private fun PinSwitchDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (!state.isSubmitting) onDismiss() },
+        shape = RoundedCornerShape(GymRadii.sheet),
         title = { Text("تغییر سریع اپراتور با پین") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.item)) {
                 state.dialogError?.let {
                     InlineMessageBanner(message = it, isError = true)
                 }
@@ -690,9 +954,9 @@ private fun PinSwitchDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = GymSpacing.minTouchTarget)
                                 .clickable { onSelectStaff(staff.id) }
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = GymSpacing.xxs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(
@@ -721,9 +985,10 @@ private fun PinSwitchDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isSubmitting && state.selectedTargetStaffId != null,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
-                com.gympro.app.ui.components.LoadingButtonContent(
+                LoadingButtonContent(
                     isLoading = state.isSubmitting,
                     label = "تغییر اپراتور",
                 )
@@ -733,7 +998,7 @@ private fun PinSwitchDialog(
             TextButton(
                 onClick = onDismiss,
                 enabled = !state.isSubmitting,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Text("انصراف")
             }
@@ -752,9 +1017,10 @@ private fun MandatoryChangePasswordDialog(
 ) {
     AlertDialog(
         onDismissRequest = {},
+        shape = RoundedCornerShape(GymRadii.sheet),
         title = { Text("تغییر الزامی رمز عبور") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.item)) {
                 Text(
                     "برای ادامه کار، تغییر رمز عبور اولیه الزامی است (حداقل ۸ کاراکتر شامل حروف و عدد).",
                     style = MaterialTheme.typography.bodySmall,
@@ -805,11 +1071,13 @@ private fun MandatoryChangePasswordDialog(
             Button(
                 onClick = onSubmit,
                 enabled = !state.isChangingPassword,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
-                com.gympro.app.ui.components.LoadingButtonContent(
+                LoadingButtonContent(
                     isLoading = state.isChangingPassword,
-                    label = "ثبت رمز عبور جدید",
+                    label = "ثبت رمز جدید",
+                    loadingLabel = "در حال تغییر...",
                 )
             }
         },
@@ -817,9 +1085,9 @@ private fun MandatoryChangePasswordDialog(
             TextButton(
                 onClick = onLogout,
                 enabled = !state.isChangingPassword,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
-                Text("خروج")
+                Text("خروج از حساب")
             }
         },
     )

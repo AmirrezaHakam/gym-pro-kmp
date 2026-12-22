@@ -24,6 +24,85 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gympro.app.ui.theme.GymElevation
+import com.gympro.app.ui.theme.GymRadii
+import com.gympro.app.ui.theme.GymSpacing
+import com.gympro.app.ui.theme.withTabularNums
+
+@Composable
+fun KpiMetricCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    subtext: String? = null,
+    icon: ImageVector? = null,
+    accentContainer: Color = MaterialTheme.colorScheme.surfaceVariant,
+    onAccentContainer: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Surface(
+        modifier = modifier.defaultMinSize(minHeight = 96.dp),
+        shape = RoundedCornerShape(GymRadii.pane),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = GymElevation.none,
+        shadowElevation = GymElevation.none,
+        border = BorderStroke(GymElevation.border, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(GymSpacing.card),
+            horizontalArrangement = Arrangement.spacedBy(GymSpacing.item),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.headlineMedium.withTabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtext.isNullOrBlank()) {
+                    Text(
+                        text = subtext,
+                        style = MaterialTheme.typography.bodySmall.withTabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (icon != null) {
+                Surface(
+                    color = accentContainer,
+                    shape = RoundedCornerShape(GymRadii.card),
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = onAccentContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun GymKpiCard(
@@ -35,65 +114,15 @@ fun GymKpiCard(
     accentFg: Color,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.defaultMinSize(minHeight = 114.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Surface(
-                color = accentBg,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentFg,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-    }
+    KpiMetricCard(
+        label = title,
+        value = value,
+        subtext = subtitle,
+        icon = icon,
+        accentContainer = accentBg,
+        onAccentContainer = accentFg,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -110,31 +139,31 @@ fun GymSectionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(GymRadii.pane),
         color = containerColor,
-        tonalElevation = 0.dp,
-        shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = GymElevation.none,
+        shadowElevation = GymElevation.none,
+        border = BorderStroke(GymElevation.border, borderColor),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(GymSpacing.cardLg),
+            verticalArrangement = Arrangement.spacedBy(GymSpacing.card),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(GymSpacing.item),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.item),
                 ) {
                     Surface(
                         color = iconBg,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(GymRadii.control),
                         modifier = Modifier.size(32.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -161,13 +190,13 @@ fun GymSectionCard(
             }
 
             HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                thickness = GymElevation.border,
+                color = MaterialTheme.colorScheme.outlineVariant,
             )
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.item),
                 content = content,
             )
         }

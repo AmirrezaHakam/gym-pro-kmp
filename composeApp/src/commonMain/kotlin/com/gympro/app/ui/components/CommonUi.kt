@@ -1,22 +1,17 @@
 package com.gympro.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Info
@@ -36,9 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.app.ui.theme.GymRadii
+import com.gympro.app.ui.theme.GymSpacing
+import com.gympro.app.ui.theme.withTabularNums
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.SubscriptionStatus
 
@@ -51,12 +48,12 @@ fun StatusBadge(
 ) {
     Box(
         modifier = modifier
-            .background(backgroundColor, RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .background(backgroundColor, RoundedCornerShape(GymRadii.control))
+            .padding(horizontal = GymSpacing.item, vertical = GymSpacing.xxs),
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.withTabularNums(),
             fontWeight = FontWeight.Bold,
             color = contentColor,
         )
@@ -69,42 +66,20 @@ fun subscriptionStatusColors(
     isExpiringSoon: Boolean = false,
 ): Pair<Color, Color> = when (status) {
     SubscriptionStatus.ACTIVE -> if (isExpiringSoon) {
-        GymColors.AmberBg to GymColors.AmberFg
+        GymColors.WarningContainer to GymColors.OnWarningContainer
     } else {
-        GymColors.EmeraldBg to GymColors.EmeraldFg
+        GymColors.SuccessContainer to GymColors.OnSuccessContainer
     }
-    SubscriptionStatus.FROZEN -> GymColors.InfoBg to GymColors.InfoFg
+    SubscriptionStatus.FROZEN -> GymColors.InfoContainer to GymColors.OnInfoContainer
     SubscriptionStatus.EXPIRED, SubscriptionStatus.DEPLETED, SubscriptionStatus.CANCELED ->
-        GymColors.RedBg to GymColors.RedFg
+        GymColors.DangerContainer to GymColors.OnDangerContainer
 }
 
 @Composable
 fun lockerStatusColors(status: LockerStatus): Pair<Color, Color> = when (status) {
-    LockerStatus.AVAILABLE -> GymColors.EmeraldBg to GymColors.EmeraldFg
-    LockerStatus.OCCUPIED -> GymColors.RedBg to GymColors.RedFg
-    LockerStatus.OUT_OF_SERVICE -> GymColors.AmberBg to GymColors.AmberFg
-}
-
-@Composable
-fun OfflineBanner(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = GymColors.AmberBg,
-        contentColor = GymColors.AmberFg,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(
-                text = "حالت آفلاین — نمایش اطلاعات کش‌شده محلی (ثبت تغییرات نیازمند اتصال به سرور است)",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
+    LockerStatus.AVAILABLE -> GymColors.SuccessContainer to GymColors.OnSuccessContainer
+    LockerStatus.OCCUPIED -> GymColors.DangerContainer to GymColors.OnDangerContainer
+    LockerStatus.OUT_OF_SERVICE -> GymColors.MaintenanceContainer to GymColors.OnMaintenanceContainer
 }
 
 @Composable
@@ -116,12 +91,12 @@ fun InlineMessageBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = if (isError) MaterialTheme.colorScheme.errorContainer else GymColors.EmeraldBg,
-        contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else GymColors.EmeraldFg,
-        shape = RoundedCornerShape(10.dp),
+        color = if (isError) GymColors.DangerContainer else GymColors.SuccessContainer,
+        contentColor = if (isError) GymColors.OnDangerContainer else GymColors.OnSuccessContainer,
+        shape = RoundedCornerShape(GymRadii.banner),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -129,7 +104,7 @@ fun InlineMessageBanner(
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(GymSpacing.xs))
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
@@ -138,7 +113,7 @@ fun InlineMessageBanner(
             if (onDismiss != null) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                 ) {
                     Text("بستن")
                 }
@@ -152,16 +127,7 @@ fun LoadingStateView(
     label: String = "در حال بارگذاری...",
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier.fillMaxSize().padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator()
-            Spacer(Modifier.height(12.dp))
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
+    LoadingState(label = label, modifier = modifier)
 }
 
 @Composable
@@ -173,58 +139,14 @@ fun EmptyStateView(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (actionLabel != null && onAction != null) {
-                Spacer(Modifier.height(4.dp))
-                Button(
-                    onClick = onAction,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Text(actionLabel)
-                }
-            }
-        }
-    }
+    EmptyState(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        actionLabel = actionLabel,
+        onAction = onAction,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -237,7 +159,7 @@ fun LoadingButtonContent(
     if (isLoading) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
         ) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
@@ -266,7 +188,7 @@ fun ConfirmDestructiveActionDialog(
             Icon(
                 imageVector = Icons.Default.WarningAmber,
                 contentDescription = null,
-                tint = GymColors.RedFg,
+                tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(28.dp),
             )
         },
@@ -282,15 +204,15 @@ fun ConfirmDestructiveActionDialog(
                 onClick = onConfirm,
                 enabled = !isProcessing,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = GymColors.RedFg,
-                    contentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
                 ),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 LoadingButtonContent(
                     isLoading = isProcessing,
                     label = confirmLabel,
-                    spinnerColor = Color.White,
+                    spinnerColor = MaterialTheme.colorScheme.onError,
                 )
             }
         },
@@ -298,7 +220,7 @@ fun ConfirmDestructiveActionDialog(
             TextButton(
                 onClick = onDismiss,
                 enabled = !isProcessing,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Text("بازگشت")
             }

@@ -1,6 +1,8 @@
 package com.gympro.app.feature.lockers
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,18 +22,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,17 +41,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.gympro.app.ui.components.EmptyStateView
+import com.gympro.app.ui.components.EmptyState
+import com.gympro.app.ui.components.ErrorState
 import com.gympro.app.ui.components.InlineMessageBanner
 import com.gympro.app.ui.components.LoadingButtonContent
-import com.gympro.app.ui.components.LoadingStateView
+import com.gympro.app.ui.components.LoadingState
+import com.gympro.app.ui.components.LockerCard
+import com.gympro.app.ui.components.LockerChip
+import com.gympro.app.ui.components.OfflineBanner
 import com.gympro.app.ui.components.StatusBadge
+import com.gympro.app.ui.components.labelFa
+import com.gympro.app.ui.components.lockerDtoStatusColors
 import com.gympro.app.ui.format.formatJalaliDateTime
+import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.app.ui.theme.GymElevation
+import com.gympro.app.ui.theme.GymRadii
+import com.gympro.app.ui.theme.GymSpacing
+import com.gympro.app.ui.theme.withTabularNums
 import com.gympro.domain.dto.LockerGender
 import com.gympro.domain.dto.LockerStatus
 import com.gympro.domain.dto.LockerViewDto
@@ -59,6 +71,8 @@ import com.gympro.domain.dto.LockerViewDto
 fun LockerGridScreen(
     viewModel: LockerGridViewModel,
     expanded: Boolean,
+    isOffline: Boolean = false,
+    showOfflineBanner: Boolean = true,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -66,106 +80,181 @@ fun LockerGridScreen(
         viewModel.loadLockers()
     }
 
+    val totalCount = state.lockers.size
+    val availableCount = state.lockers.count { it.status == LockerStatus.AVAILABLE }
+    val occupiedCount = state.lockers.count { it.status == LockerStatus.OCCUPIED }
+    val maintenanceCount = state.lockers.count { it.status == LockerStatus.MAINTENANCE }
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(if (expanded) 16.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(if (expanded) GymSpacing.section else GymSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(GymSpacing.sm),
     ) {
-        Row(
+        if (isOffline && showOfflineBanner) {
+            OfflineBanner()
+        }
+
+        // Header + KPI chips + primary add CTA
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(GymSpacing.xs),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("مدیریت کمدها", style = MaterialTheme.typography.headlineSmall)
+            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs)) {
                 Text(
-                    "وضعیت لحظه‌ای کمدها، آزادسازی دستی و تعمیرات",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "مدیریت و نقشه کمدها",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "پایش لحظه‌ای وضعیت کمدها، فیلتر زون، آزادسازی دستی و تعمیرات",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Button(
                 onClick = viewModel::openAddDialog,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("+ کمد جدید")
+                Spacer(Modifier.width(GymSpacing.xxs))
+                Text("کمد جدید")
             }
         }
 
+        // Live KPI count chips
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+        ) {
+            LockerChip(
+                text = "کل ${totalCount.toString().toPersianDigits()}",
+                backgroundColor = GymColors.NeutralContainer,
+                contentColor = GymColors.OnNeutralContainer,
+                borderColor = null,
+            )
+            LockerChip(
+                text = "آزاد ${availableCount.toString().toPersianDigits()}",
+                backgroundColor = GymColors.SuccessContainer,
+                contentColor = GymColors.OnSuccessContainer,
+                borderColor = null,
+            )
+            LockerChip(
+                text = "اشغال ${occupiedCount.toString().toPersianDigits()}",
+                backgroundColor = GymColors.DangerContainer,
+                contentColor = GymColors.OnDangerContainer,
+                borderColor = null,
+            )
+            LockerChip(
+                text = "تعمیرات ${maintenanceCount.toString().toPersianDigits()}",
+                backgroundColor = GymColors.MaintenanceContainer,
+                contentColor = GymColors.OnMaintenanceContainer,
+                borderColor = null,
+            )
+        }
+
         state.errorMessage?.let {
-            InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
+            if (state.lockers.isNotEmpty()) {
+                InlineMessageBanner(message = it, isError = true, onDismiss = viewModel::clearMessages)
+            }
         }
         state.successMessage?.let {
             InlineMessageBanner(message = it, isError = false, onDismiss = viewModel::clearMessages)
         }
 
-        ChipSelector(
-            label = "وضعیت",
-            options = listOf<Pair<LockerStatus?, String>>(
-                null to "همه",
-                LockerStatus.AVAILABLE to "آزاد",
-                LockerStatus.OCCUPIED to "اشغال",
-                LockerStatus.MAINTENANCE to "تعمیرات",
-            ),
-            selected = state.statusFilter,
-            onSelect = viewModel::onStatusFilterChange,
-        )
-        ChipSelector(
-            label = "جنسیت",
-            options = listOf<Pair<LockerGender?, String>>(
-                null to "همه",
-                LockerGender.MALE to "آقایان",
-                LockerGender.FEMALE to "بانوان",
-                LockerGender.ANY to "مشترک",
-            ),
-            selected = state.genderFilter,
-            onSelect = viewModel::onGenderFilterChange,
-        )
-        ChipSelector(
-            label = "ناحیه",
-            options = listOf<Pair<String?, String>>(null to "همه") + state.zones.map { it to it },
-            selected = state.zoneFilter,
-            onSelect = viewModel::onZoneFilterChange,
-        )
+        // Filter bar pane
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(GymRadii.pane),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(GymElevation.border, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(GymSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+            ) {
+                ChipSelector(
+                    label = "وضعیت",
+                    options = listOf<Pair<LockerStatus?, String>>(
+                        null to "همه",
+                        LockerStatus.AVAILABLE to "آزاد",
+                        LockerStatus.OCCUPIED to "اشغال",
+                        LockerStatus.MAINTENANCE to "تعمیرات",
+                    ),
+                    selected = state.statusFilter,
+                    onSelect = viewModel::onStatusFilterChange,
+                )
+                ChipSelector(
+                    label = "جنسیت",
+                    options = listOf<Pair<LockerGender?, String>>(
+                        null to "همه",
+                        LockerGender.MALE to "آقایان",
+                        LockerGender.FEMALE to "بانوان",
+                        LockerGender.ANY to "مشترک",
+                    ),
+                    selected = state.genderFilter,
+                    onSelect = viewModel::onGenderFilterChange,
+                )
+                if (state.zones.isNotEmpty()) {
+                    ChipSelector(
+                        label = "ناحیه",
+                        options = listOf<Pair<String?, String>>(null to "همه") + state.zones.map { it to it },
+                        selected = state.zoneFilter,
+                        onSelect = viewModel::onZoneFilterChange,
+                    )
+                }
+            }
+        }
 
         when {
             state.isLoading && state.lockers.isEmpty() -> {
-                LoadingStateView(label = "در حال بارگذاری کمدها...")
+                LoadingState(label = "در حال بارگذاری وضعیت کمدها...")
             }
             state.errorMessage != null && state.lockers.isEmpty() -> {
-                EmptyStateView(
+                ErrorState(
                     title = "بارگذاری کمدها ناموفق بود",
-                    subtitle = "اتصال به سرور را بررسی کنید و دوباره تلاش کنید.",
-                    icon = Icons.Default.ErrorOutline,
-                    actionLabel = "تلاش مجدد",
-                    onAction = viewModel::loadLockers,
+                    message = state.errorMessage,
+                    retryLabel = "تلاش مجدد",
+                    onRetry = viewModel::loadLockers,
                 )
             }
             state.filteredLockers.isEmpty() -> {
-                EmptyStateView(
+                EmptyState(
                     title = if (state.lockers.isEmpty()) "هیچ کمدی ثبت نشده است" else "کمدی با این فیلترها یافت نشد",
                     subtitle = if (state.lockers.isEmpty()) {
-                        "برای شروع، اولین کمد باشگاه را با دکمه «+ کمد جدید» اضافه کنید."
+                        "برای شروع، اولین کمد باشگاه را با دکمه «کمد جدید» اضافه کنید."
                     } else {
-                        "فیلترها را تغییر دهید یا فیلترها را روی «همه» بگذارید."
+                        "فیلترها را تغییر دهید یا فیلتر وضعیت را روی «همه» بگذارید."
                     },
                     icon = Icons.Default.Lock,
-                    actionLabel = if (state.lockers.isEmpty()) "تلاش مجدد" else null,
-                    onAction = if (state.lockers.isEmpty()) viewModel::loadLockers else null,
+                    actionLabel = if (state.lockers.isEmpty()) "تلاش مجدد" else "نمایش همه",
+                    onAction = if (state.lockers.isEmpty()) {
+                        viewModel::loadLockers
+                    } else {
+                        {
+                            viewModel.onStatusFilterChange(null)
+                            viewModel.onGenderFilterChange(null)
+                            viewModel.onZoneFilterChange(null)
+                        }
+                    },
                 )
             }
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = if (expanded) 170.dp else 148.dp),
+                    columns = GridCells.Adaptive(minSize = if (expanded) 176.dp else 152.dp),
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.item),
+                    verticalArrangement = Arrangement.spacedBy(GymSpacing.item),
                 ) {
                     items(state.filteredLockers, key = { it.id }) { locker ->
-                        LockerTile(
+                        LockerCard(
                             locker = locker,
+                            isSelected = state.selectedLocker?.id == locker.id,
                             onClick = { viewModel.selectLocker(locker) },
                         )
                     }
@@ -204,82 +293,30 @@ private fun <T> ChipSelector(
     selected: T,
     onSelect: (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs),
         ) {
             options.forEach { (value, text) ->
                 FilterChip(
                     selected = selected == value,
                     onClick = { onSelect(value) },
                     label = { Text(text) },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(GymRadii.control),
+                    modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun LockerTile(
-    locker: LockerViewDto,
-    onClick: () -> Unit,
-) {
-    val (statusBg, statusFg) = lockerStatusColors(locker.status)
-    val (genderBg, genderFg) = lockerGenderColors(locker.gender)
-
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = locker.number,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                StatusBadge(
-                    text = locker.status.labelFa(),
-                    backgroundColor = statusBg,
-                    contentColor = statusFg,
-                )
-            }
-            Text(
-                text = "ناحیه: ${locker.zone}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            StatusBadge(
-                text = locker.gender.labelFa(),
-                backgroundColor = genderBg,
-                contentColor = genderFg,
-            )
-            Text(
-                text = when (locker.status) {
-                    LockerStatus.OCCUPIED -> locker.currentMemberName?.takeIf { it.isNotBlank() } ?: "عضو نامشخص"
-                    LockerStatus.MAINTENANCE -> "در دست تعمیر"
-                    LockerStatus.AVAILABLE -> "آماده تحویل"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (locker.status == LockerStatus.OCCUPIED) FontWeight.Bold else FontWeight.Normal,
-                color = if (locker.status == LockerStatus.OCCUPIED) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
         }
     }
 }
@@ -292,54 +329,118 @@ private fun LockerDetailDialog(
     onForceRelease: () -> Unit,
     onToggleMaintenance: () -> Unit,
 ) {
-    val (statusBg, statusFg) = lockerStatusColors(locker.status)
+    val (statusBg, statusFg) = lockerDtoStatusColors(locker.status)
     val isOccupied = locker.status == LockerStatus.OCCUPIED
 
     AlertDialog(
         onDismissRequest = { if (!isMutating) onDismiss() },
-        title = { Text("کمد ${locker.number}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        shape = RoundedCornerShape(GymRadii.sheet),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
                 ) {
-                    Text("وضعیت:", style = MaterialTheme.typography.bodyMedium)
-                    StatusBadge(
-                        text = locker.status.labelFa(),
-                        backgroundColor = statusBg,
+                    Surface(
+                        shape = RoundedCornerShape(GymRadii.card),
+                        color = statusBg,
                         contentColor = statusFg,
-                    )
-                }
-                Text("ناحیه: ${locker.zone}", style = MaterialTheme.typography.bodyMedium)
-                Text("جنسیت: ${locker.gender.labelFa()}", style = MaterialTheme.typography.bodyMedium)
-                if (isOccupied) {
-                    Text(
-                        text = "متصدی فعلی: ${locker.currentMemberName?.takeIf { it.isNotBlank() } ?: locker.currentMemberId ?: "نامشخص"}",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    locker.assignedAtMs?.let { assignedAt ->
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = locker.number.toPersianDigits(),
+                                style = MaterialTheme.typography.titleMedium.withTabularNums(),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Column {
                         Text(
-                            text = "زمان تخصیص: ${assignedAt.formatJalaliDateTime()}",
+                            text = "کمد ${locker.number.toPersianDigits()}",
+                            style = MaterialTheme.typography.titleMedium.withTabularNums(),
+                        )
+                        Text(
+                            text = "${locker.gender.labelFa()} • زون ${locker.zone}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        text = "آزادسازی دستی، کمد را آزاد و تخصیص را با دلیل STAFF_OVERRIDE ثبت می‌کند.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        text = if (locker.status == LockerStatus.MAINTENANCE) {
-                            "این کمد در حالت تعمیرات است و در تخصیص خودکار استفاده نمی‌شود."
+                }
+                StatusBadge(
+                    text = locker.status.labelFa(),
+                    backgroundColor = statusBg,
+                    contentColor = statusFg,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.sm)) {
+                Surface(
+                    shape = RoundedCornerShape(GymRadii.card),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(GymSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                    ) {
+                        if (isOccupied) {
+                            DetailRow(
+                                label = "عضو استفاده‌کننده",
+                                value = locker.currentMemberName?.takeIf { it.isNotBlank() }
+                                    ?: locker.currentMemberId
+                                    ?: "نامشخص",
+                            )
+                            locker.assignedAtMs?.let { assignedAt ->
+                                DetailRow(
+                                    label = "زمان تخصیص",
+                                    value = assignedAt.formatJalaliDateTime(),
+                                )
+                            }
                         } else {
-                            "این کمد آزاد است و آماده تخصیص به عضو بعدی است."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                            Text(
+                                text = if (locker.status == LockerStatus.MAINTENANCE) {
+                                    "این کمد در حالت تعمیرات است و در تخصیص خودکار استفاده نمی‌شود."
+                                } else {
+                                    "این کمد آزاد است و آماده تخصیص به عضو بعدی است."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                if (isOccupied) {
+                    Surface(
+                        shape = RoundedCornerShape(GymRadii.banner),
+                        color = GymColors.WarningContainer,
+                        contentColor = GymColors.OnWarningContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(GymSpacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "آزادسازی دستی، کمد را آزاد و تخصیص را با دلیل STAFF_OVERRIDE در گزارش حسابرسی ثبت می‌کند.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -348,24 +449,28 @@ private fun LockerDetailDialog(
                 Button(
                     onClick = onForceRelease,
                     enabled = !isMutating,
+                    shape = RoundedCornerShape(GymRadii.control),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GymColors.RedFg,
-                        contentColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
                     ),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                 ) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(GymSpacing.compact))
                     LoadingButtonContent(
                         isLoading = isMutating,
                         label = "آزادسازی دستی",
                         loadingLabel = "در حال آزادسازی...",
-                        spinnerColor = Color.White,
+                        spinnerColor = MaterialTheme.colorScheme.onError,
                     )
                 }
             } else {
                 Button(
                     onClick = onToggleMaintenance,
                     enabled = !isMutating,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(GymRadii.control),
+                    modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                 ) {
                     LoadingButtonContent(
                         isLoading = isMutating,
@@ -379,12 +484,35 @@ private fun LockerDetailDialog(
             TextButton(
                 onClick = onDismiss,
                 enabled = !isMutating,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Text("بستن")
             }
         },
     )
+}
+
+@Composable
+private fun DetailRow(
+    label: String,
+    value: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.withTabularNums(),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -399,11 +527,12 @@ private fun AddLockerDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (!state.isMutating) onDismiss() },
+        shape = RoundedCornerShape(GymRadii.sheet),
         title = { Text("افزودن کمد جدید") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.item),
             ) {
                 state.errorMessage?.let {
                     InlineMessageBanner(message = it, isError = true)
@@ -428,8 +557,8 @@ private fun AddLockerDialog(
                 )
                 Text("جنسیت", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs),
                 ) {
                     LockerGender.entries.forEach { gender ->
                         FilterChip(
@@ -437,7 +566,8 @@ private fun AddLockerDialog(
                             onClick = { onGenderChange(gender) },
                             enabled = !state.isMutating,
                             label = { Text(gender.labelFa()) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(GymRadii.control),
+                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                         )
                     }
                 }
@@ -447,7 +577,8 @@ private fun AddLockerDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isMutating,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 LoadingButtonContent(
                     isLoading = state.isMutating,
@@ -460,36 +591,11 @@ private fun AddLockerDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 enabled = !state.isMutating,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Text("انصراف")
             }
         },
     )
-}
-
-@Composable
-private fun lockerStatusColors(status: LockerStatus): Pair<Color, Color> = when (status) {
-    LockerStatus.AVAILABLE -> GymColors.EmeraldBg to GymColors.EmeraldFg
-    LockerStatus.OCCUPIED -> GymColors.RedBg to GymColors.RedFg
-    LockerStatus.MAINTENANCE -> GymColors.AmberBg to GymColors.AmberFg
-}
-
-@Composable
-private fun lockerGenderColors(gender: LockerGender): Pair<Color, Color> = when (gender) {
-    LockerGender.MALE -> GymColors.InfoBg to GymColors.InfoFg
-    LockerGender.FEMALE -> GymColors.AmberBg to GymColors.AmberFg
-    LockerGender.ANY -> GymColors.SlateBg to GymColors.SlateFg
-}
-
-private fun LockerStatus.labelFa(): String = when (this) {
-    LockerStatus.AVAILABLE -> "آزاد"
-    LockerStatus.OCCUPIED -> "اشغال"
-    LockerStatus.MAINTENANCE -> "تعمیرات"
-}
-
-private fun LockerGender.labelFa(): String = when (this) {
-    LockerGender.MALE -> "آقایان"
-    LockerGender.FEMALE -> "بانوان"
-    LockerGender.ANY -> "مشترک"
 }

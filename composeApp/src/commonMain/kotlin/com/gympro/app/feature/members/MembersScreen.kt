@@ -1,7 +1,9 @@
 package com.gympro.app.feature.members
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -42,8 +44,10 @@ import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -74,9 +78,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gympro.app.platform.buildWhatsAppUrl
 import com.gympro.app.platform.openExternalUrl
+import com.gympro.app.ui.components.EmptyState
 import com.gympro.app.ui.components.EmptyStateView
+import com.gympro.app.ui.components.ErrorState
 import com.gympro.app.ui.components.InlineMessageBanner
 import com.gympro.app.ui.components.LoadingButtonContent
+import com.gympro.app.ui.components.LoadingState
 import com.gympro.app.ui.components.LoadingStateView
 import com.gympro.app.ui.components.MemberAvatar
 import com.gympro.app.ui.components.MemberPhotoStore
@@ -91,6 +98,10 @@ import com.gympro.app.ui.format.labelFa
 import com.gympro.app.ui.format.subscriptionBadgeLabelFa
 import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
+import com.gympro.app.ui.theme.GymElevation
+import com.gympro.app.ui.theme.GymRadii
+import com.gympro.app.ui.theme.GymSpacing
+import com.gympro.app.ui.theme.withTabularNums
 import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.BiometricCredentialSummaryDto
 import com.gympro.domain.dto.BiometricProvider
@@ -920,111 +931,176 @@ private fun MemberDetailPane(
                         }
                     }
 
-                    HorizontalDivider()
+                    HorizontalDivider(
+                        thickness = GymElevation.border,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("داده‌های بیومتریک", style = MaterialTheme.typography.titleMedium)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs),
+                        ) {
+                            Text("ثبت و مدیریت بیومتریک عضو", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "فقط نوع، ارائه‌دهنده، کیفیت و تاریخ نمایش داده می‌شود؛ قالب بیومتریک هرگز برگردانده نمی‌شود.",
-                                style = MaterialTheme.typography.bodySmall,
+                                "${biometrics.size.formatFa()} اعتبار فعال ثبت‌شده",
+                                style = MaterialTheme.typography.bodySmall.withTabularNums(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        OutlinedButton(
+                        Button(
                             onClick = onOpenEnrollBiometric,
                             enabled = !isEnrollingBiometric && !isSaving,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(GymRadii.control),
+                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                         ) {
                             Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(GymSpacing.xxs))
                             Text("ثبت بیومتریک")
                         }
                     }
 
-                    biometricErrorMessage?.let { message ->
-                        InlineMessageBanner(message = message, isError = true)
+                    // Stitch Privacy Guarantee Banner (Steel Mist infoContainer)
+                    Surface(
+                        shape = RoundedCornerShape(GymRadii.banner),
+                        color = GymColors.InfoContainer,
+                        contentColor = GymColors.OnInfoContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(GymSpacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(GymSpacing.sm),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs)) {
+                                Text(
+                                    text = "تضمین حریم خصوصی و امنیت داده‌های بیومتریک",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "الگوی خام اثر انگشت یا تصویر چهره هرگز در سامانه نمایش داده نمی‌شود؛ تنها فراداده امن اعتبار (نوع، ارائه‌دهنده، کیفیت و تاریخ ثبت) برای مدیریت تردد قابل مشاهده است.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
                     }
 
                     when {
                         isLoadingBiometrics -> {
-                            Text(
-                                "در حال بارگذاری داده‌های بیومتریک...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            LoadingState(label = "در حال بارگذاری اعتبارهای بیومتریک...")
+                        }
+                        biometricErrorMessage != null && biometrics.isEmpty() -> {
+                            ErrorState(
+                                title = "بارگذاری داده‌های بیومتریک ناموفق بود",
+                                message = biometricErrorMessage,
+                                retryLabel = "تلاش مجدد",
+                                onRetry = onRetryBiometrics,
                             )
                         }
                         biometrics.isEmpty() -> {
-                            val hasError = biometricErrorMessage != null
-                            EmptyStateView(
-                                title = if (hasError) {
-                                    "بارگذاری داده‌های بیومتریک ناموفق بود"
-                                } else {
-                                    "هیچ داده بیومتریکی برای این عضو ثبت نشده است"
-                                },
-                                subtitle = if (hasError) {
-                                    "اتصال به سرور را بررسی کنید و دوباره تلاش کنید."
-                                } else {
-                                    "پس از اخذ رضایت عضو، اثر انگشت یا چهره را برای ورود سریع ثبت کنید."
-                                },
-                                icon = if (hasError) Icons.Default.ErrorOutline else Icons.Default.Fingerprint,
-                                actionLabel = if (hasError) "تلاش مجدد" else "ثبت بیومتریک",
-                                onAction = if (hasError) onRetryBiometrics else onOpenEnrollBiometric,
+                            EmptyState(
+                                title = "اعتبار بیومتریکی ثبت نشده است",
+                                subtitle = "پس از اخذ رضایت آگاهانه عضو، اثر انگشت یا تشخیص چهره را برای ورود سریع ثبت کنید.",
+                                icon = Icons.Default.Fingerprint,
+                                actionLabel = "ثبت بیومتریک",
+                                onAction = onOpenEnrollBiometric,
                             )
                         }
                         else -> {
+                            biometricErrorMessage?.let { message ->
+                                InlineMessageBanner(message = message, isError = true)
+                            }
                             biometrics.forEach { credential ->
-                                Card(
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                Surface(
+                                    shape = RoundedCornerShape(GymRadii.card),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(
+                                        GymElevation.border,
+                                        MaterialTheme.colorScheme.outlineVariant,
                                     ),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(GymSpacing.sm),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(GymSpacing.sm),
                                     ) {
-                                        Icon(
-                                            Icons.Default.Fingerprint,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(GymRadii.card),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(GymSpacing.minTouchTarget),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Fingerprint,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
                                         Column(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalArrangement = Arrangement.spacedBy(GymSpacing.xxs),
                                         ) {
-                                            Text(
-                                                text = "${credential.type.labelFa()} • ${credential.provider.labelFa()}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                                            ) {
+                                                Text(
+                                                    text = "${credential.type.labelFa()} • ${credential.provider.labelFa()}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                )
+                                                StatusBadge(
+                                                    text = "فعال",
+                                                    backgroundColor = GymColors.SuccessContainer,
+                                                    contentColor = GymColors.OnSuccessContainer,
+                                                )
+                                            }
                                             val qualityText = credential.qualityScore?.let { q ->
                                                 val percent = (q * 100.0).toInt().toString().toPersianDigits()
                                                 "کیفیت: $percent٪"
                                             } ?: "کیفیت: ثبت نشده"
                                             Text(
                                                 text = "$qualityText • تاریخ ثبت: ${credential.createdAtMs.formatJalaliDate()}",
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.bodySmall.withTabularNums(),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                         OutlinedButton(
                                             onClick = { onRevokeBiometric(credential.id) },
                                             enabled = revokingBiometricId == null,
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                            shape = RoundedCornerShape(GymRadii.control),
+                                            border = BorderStroke(
+                                                GymElevation.border,
+                                                MaterialTheme.colorScheme.error,
+                                            ),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.surface,
+                                                contentColor = MaterialTheme.colorScheme.error,
+                                            ),
+                                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                                         ) {
                                             Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
+                                            Spacer(Modifier.width(GymSpacing.xxs))
                                             LoadingButtonContent(
                                                 isLoading = revokingBiometricId == credential.id,
-                                                label = "حذف",
-                                                loadingLabel = "حذف...",
-                                                spinnerColor = MaterialTheme.colorScheme.primary,
+                                                label = "لغو اعتبار",
+                                                loadingLabel = "لغو...",
+                                                spinnerColor = MaterialTheme.colorScheme.error,
                                             )
                                         }
                                     }
@@ -1063,19 +1139,20 @@ private fun EnrollBiometricDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (!state.isEnrollingBiometric) onDismiss() },
-        title = { Text("ثبت داده بیومتریک") },
+        shape = RoundedCornerShape(GymRadii.sheet),
+        title = { Text("ثبت اعتبار بیومتریک جدید") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(GymSpacing.item),
             ) {
                 state.errorMessage?.let {
                     InlineMessageBanner(message = it, isError = true)
                 }
                 Text("نوع بیومتریک", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(GymSpacing.compact),
                 ) {
                     BiometricType.entries.forEach { type ->
                         FilterChip(
@@ -1083,14 +1160,15 @@ private fun EnrollBiometricDialog(
                             onClick = { onTypeChange(type) },
                             enabled = !state.isEnrollingBiometric,
                             label = { Text(type.labelFa()) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(GymRadii.control),
+                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                         )
                     }
                 }
                 Text("ارائه‌دهنده", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(GymSpacing.compact),
                 ) {
                     BiometricProvider.entries.forEach { provider ->
                         FilterChip(
@@ -1098,7 +1176,8 @@ private fun EnrollBiometricDialog(
                             onClick = { onProviderChange(provider) },
                             enabled = !state.isEnrollingBiometric,
                             label = { Text(provider.labelFa()) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(GymRadii.control),
+                            modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
                         )
                     }
                 }
@@ -1120,25 +1199,33 @@ private fun EnrollBiometricDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clickable(enabled = !state.isEnrollingBiometric) {
-                            onConsentChange(!state.biometricConsent)
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Surface(
+                    shape = RoundedCornerShape(GymRadii.banner),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(GymElevation.border, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Checkbox(
-                        checked = state.biometricConsent,
-                        enabled = !state.isEnrollingBiometric,
-                        onCheckedChange = onConsentChange,
-                    )
-                    Text(
-                        text = "رضایت عضو برای ثبت داده بیومتریک",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GymSpacing.minTouchTarget)
+                            .clickable(enabled = !state.isEnrollingBiometric) {
+                                onConsentChange(!state.biometricConsent)
+                            }
+                            .padding(horizontal = GymSpacing.sm, vertical = GymSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GymSpacing.xs),
+                    ) {
+                        Checkbox(
+                            checked = state.biometricConsent,
+                            enabled = !state.isEnrollingBiometric,
+                            onCheckedChange = onConsentChange,
+                        )
+                        Text(
+                            text = "رضایت آگاهانه عضو برای ثبت و استفاده از اعتبار بیومتریک اخذ شده است.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
                 Text(
                     text = "قالب ارسالی باید از قبل توسط دستگاه بیومتریک رمزنگاری شده باشد؛ تصویر خام یا قالب ساده پذیرفته نمی‌شود.",
@@ -1151,7 +1238,8 @@ private fun EnrollBiometricDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isEnrollingBiometric && state.biometricConsent,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(GymRadii.control),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 LoadingButtonContent(
                     isLoading = state.isEnrollingBiometric,
@@ -1164,7 +1252,7 @@ private fun EnrollBiometricDialog(
             TextButton(
                 onClick = onDismiss,
                 enabled = !state.isEnrollingBiometric,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                modifier = Modifier.defaultMinSize(minHeight = GymSpacing.minTouchTarget),
             ) {
                 Text("انصراف")
             }
