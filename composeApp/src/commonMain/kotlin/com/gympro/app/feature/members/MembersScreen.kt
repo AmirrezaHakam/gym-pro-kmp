@@ -31,9 +31,12 @@ import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardMembership
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -43,6 +46,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -88,6 +92,9 @@ import com.gympro.app.ui.format.subscriptionBadgeLabelFa
 import com.gympro.app.ui.format.toPersianDigits
 import com.gympro.app.ui.theme.GymColors
 import com.gympro.domain.dto.AtRiskMemberDto
+import com.gympro.domain.dto.BiometricCredentialSummaryDto
+import com.gympro.domain.dto.BiometricProvider
+import com.gympro.domain.dto.BiometricType
 import com.gympro.domain.dto.ChurnRiskReason
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
@@ -154,6 +161,14 @@ fun MembersScreen(
                         isLoading = state.isLoadingDetail,
                         isSaving = state.isSaving,
                         isUploadingPhoto = state.isUploadingPhoto,
+                        biometrics = state.biometrics,
+                        isLoadingBiometrics = state.isLoadingBiometrics,
+                        biometricErrorMessage = state.biometricErrorMessage,
+                        isEnrollingBiometric = state.isEnrollingBiometric,
+                        revokingBiometricId = state.revokingBiometricId,
+                        onOpenEnrollBiometric = viewModel::openEnrollBiometricDialog,
+                        onRetryBiometrics = { state.selectedMemberDetail?.member?.id?.let(viewModel::loadBiometrics) },
+                        onRevokeBiometric = viewModel::revokeBiometric,
                         showBack = false,
                         onBack = viewModel::clearSelectedMember,
                         onEditMember = { viewModel.openEditMemberDialog(it) },
@@ -191,6 +206,14 @@ fun MembersScreen(
                         isLoading = state.isLoadingDetail,
                         isSaving = state.isSaving,
                         isUploadingPhoto = state.isUploadingPhoto,
+                        biometrics = state.biometrics,
+                        isLoadingBiometrics = state.isLoadingBiometrics,
+                        biometricErrorMessage = state.biometricErrorMessage,
+                        isEnrollingBiometric = state.isEnrollingBiometric,
+                        revokingBiometricId = state.revokingBiometricId,
+                        onOpenEnrollBiometric = viewModel::openEnrollBiometricDialog,
+                        onRetryBiometrics = { state.selectedMemberDetail?.member?.id?.let(viewModel::loadBiometrics) },
+                        onRevokeBiometric = viewModel::revokeBiometric,
                         showBack = true,
                         onBack = viewModel::clearSelectedMember,
                         onEditMember = { viewModel.openEditMemberDialog(it) },
@@ -263,6 +286,19 @@ fun MembersScreen(
             onReasonChange = viewModel::onFreezeReasonChange,
             onDismiss = viewModel::dismissFreezeDialog,
             onConfirm = viewModel::confirmFreeze,
+        )
+    }
+
+    if (state.showEnrollBiometricDialog) {
+        EnrollBiometricDialog(
+            state = state,
+            onDismiss = viewModel::dismissEnrollBiometricDialog,
+            onConsentChange = viewModel::onBiometricConsentChange,
+            onTypeChange = viewModel::onBiometricTypeChange,
+            onProviderChange = viewModel::onBiometricProviderChange,
+            onTemplateChange = viewModel::onBiometricTemplateChange,
+            onQualityChange = viewModel::onBiometricQualityChange,
+            onConfirm = viewModel::confirmEnrollBiometric,
         )
     }
 }
@@ -553,6 +589,14 @@ private fun MemberDetailPane(
     isLoading: Boolean,
     isSaving: Boolean,
     isUploadingPhoto: Boolean,
+    biometrics: List<BiometricCredentialSummaryDto>,
+    isLoadingBiometrics: Boolean,
+    biometricErrorMessage: String?,
+    isEnrollingBiometric: Boolean,
+    revokingBiometricId: String?,
+    onOpenEnrollBiometric: () -> Unit,
+    onRetryBiometrics: () -> Unit,
+    onRevokeBiometric: (String) -> Unit,
     showBack: Boolean,
     onBack: () -> Unit,
     onEditMember: (com.gympro.domain.model.Member) -> Unit,
@@ -876,6 +920,119 @@ private fun MemberDetailPane(
                         }
                     }
 
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("داده‌های بیومتریک", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "فقط نوع، ارائه‌دهنده، کیفیت و تاریخ نمایش داده می‌شود؛ قالب بیومتریک هرگز برگردانده نمی‌شود.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenEnrollBiometric,
+                            enabled = !isEnrollingBiometric && !isSaving,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("ثبت بیومتریک")
+                        }
+                    }
+
+                    biometricErrorMessage?.let { message ->
+                        InlineMessageBanner(message = message, isError = true)
+                    }
+
+                    when {
+                        isLoadingBiometrics -> {
+                            Text(
+                                "در حال بارگذاری داده‌های بیومتریک...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        biometrics.isEmpty() -> {
+                            val hasError = biometricErrorMessage != null
+                            EmptyStateView(
+                                title = if (hasError) {
+                                    "بارگذاری داده‌های بیومتریک ناموفق بود"
+                                } else {
+                                    "هیچ داده بیومتریکی برای این عضو ثبت نشده است"
+                                },
+                                subtitle = if (hasError) {
+                                    "اتصال به سرور را بررسی کنید و دوباره تلاش کنید."
+                                } else {
+                                    "پس از اخذ رضایت عضو، اثر انگشت یا چهره را برای ورود سریع ثبت کنید."
+                                },
+                                icon = if (hasError) Icons.Default.ErrorOutline else Icons.Default.Fingerprint,
+                                actionLabel = if (hasError) "تلاش مجدد" else "ثبت بیومتریک",
+                                onAction = if (hasError) onRetryBiometrics else onOpenEnrollBiometric,
+                            )
+                        }
+                        else -> {
+                            biometrics.forEach { credential ->
+                                Card(
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Fingerprint,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = "${credential.type.labelFa()} • ${credential.provider.labelFa()}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                            )
+                                            val qualityText = credential.qualityScore?.let { q ->
+                                                val percent = (q * 100.0).toInt().toString().toPersianDigits()
+                                                "کیفیت: $percent٪"
+                                            } ?: "کیفیت: ثبت نشده"
+                                            Text(
+                                                text = "$qualityText • تاریخ ثبت: ${credential.createdAtMs.formatJalaliDate()}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onRevokeBiometric(credential.id) },
+                                            enabled = revokingBiometricId == null,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            LoadingButtonContent(
+                                                isLoading = revokingBiometricId == credential.id,
+                                                label = "حذف",
+                                                loadingLabel = "حذف...",
+                                                spinnerColor = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (detail.recentCheckIns.isNotEmpty()) {
                         HorizontalDivider()
                         Text("ترددهای اخیر", style = MaterialTheme.typography.titleMedium)
@@ -890,6 +1047,129 @@ private fun MemberDetailPane(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EnrollBiometricDialog(
+    state: MembersUiState,
+    onDismiss: () -> Unit,
+    onConsentChange: (Boolean) -> Unit,
+    onTypeChange: (BiometricType) -> Unit,
+    onProviderChange: (BiometricProvider) -> Unit,
+    onTemplateChange: (String) -> Unit,
+    onQualityChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!state.isEnrollingBiometric) onDismiss() },
+        title = { Text("ثبت داده بیومتریک") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                state.errorMessage?.let {
+                    InlineMessageBanner(message = it, isError = true)
+                }
+                Text("نوع بیومتریک", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BiometricType.entries.forEach { type ->
+                        FilterChip(
+                            selected = state.biometricType == type,
+                            onClick = { onTypeChange(type) },
+                            enabled = !state.isEnrollingBiometric,
+                            label = { Text(type.labelFa()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                    }
+                }
+                Text("ارائه‌دهنده", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BiometricProvider.entries.forEach { provider ->
+                        FilterChip(
+                            selected = state.biometricProvider == provider,
+                            onClick = { onProviderChange(provider) },
+                            enabled = !state.isEnrollingBiometric,
+                            label = { Text(provider.labelFa()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = state.biometricTemplateInput,
+                    onValueChange = onTemplateChange,
+                    label = { Text("قالب بیومتریک رمزنگاری‌شده") },
+                    enabled = !state.isEnrollingBiometric,
+                    isError = state.biometricTemplateError != null,
+                    supportingText = state.biometricTemplateError?.let { err -> { Text(err) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.biometricQualityInput,
+                    onValueChange = onQualityChange,
+                    label = { Text("امتیاز کیفیت (۰ تا ۱، اختیاری)") },
+                    singleLine = true,
+                    enabled = !state.isEnrollingBiometric,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable(enabled = !state.isEnrollingBiometric) {
+                            onConsentChange(!state.biometricConsent)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(
+                        checked = state.biometricConsent,
+                        enabled = !state.isEnrollingBiometric,
+                        onCheckedChange = onConsentChange,
+                    )
+                    Text(
+                        text = "رضایت عضو برای ثبت داده بیومتریک",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Text(
+                    text = "قالب ارسالی باید از قبل توسط دستگاه بیومتریک رمزنگاری شده باشد؛ تصویر خام یا قالب ساده پذیرفته نمی‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !state.isEnrollingBiometric && state.biometricConsent,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                LoadingButtonContent(
+                    isLoading = state.isEnrollingBiometric,
+                    label = "ثبت بیومتریک",
+                    loadingLabel = "در حال ثبت...",
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isEnrollingBiometric,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("انصراف")
+            }
+        },
+    )
 }
 
 @Composable
@@ -1353,4 +1633,16 @@ private fun SettleDebtDialog(
             }
         },
     )
+}
+
+private fun BiometricType.labelFa(): String = when (this) {
+    BiometricType.FINGERPRINT -> "اثر انگشت"
+    BiometricType.FACE -> "چهره"
+}
+
+private fun BiometricProvider.labelFa(): String = when (this) {
+    BiometricProvider.LOCAL_USB -> "دستگاه USB محلی"
+    BiometricProvider.ONNX_FACE -> "تشخیص چهره ONNX"
+    BiometricProvider.EXTERNAL_TERMINAL -> "ترمینال بیومتریک خارجی"
+    BiometricProvider.ANDROID_BIOMETRIC -> "بیومتریک اندروید"
 }

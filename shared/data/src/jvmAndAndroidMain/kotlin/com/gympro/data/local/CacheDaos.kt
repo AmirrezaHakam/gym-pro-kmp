@@ -6,6 +6,18 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
 @Dao
+interface CacheScopeDao {
+    @Query("SELECT storageScope FROM cache_scope WHERE id = 1")
+    suspend fun owner(): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(owner: CacheScopeEntity)
+
+    @Query("DELETE FROM cache_scope")
+    suspend fun clear()
+}
+
+@Dao
 interface MemberDao {
     @Query(
         """

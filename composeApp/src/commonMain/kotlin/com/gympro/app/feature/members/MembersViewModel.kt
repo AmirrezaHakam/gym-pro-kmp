@@ -10,6 +10,10 @@ import com.gympro.app.ui.format.formatToman
 import com.gympro.app.ui.format.toUserMessageFa
 import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.domain.dto.AtRiskMemberDto
+import com.gympro.domain.dto.BiometricCredentialSummaryDto
+import com.gympro.domain.dto.BiometricEnrollRequest
+import com.gympro.domain.dto.BiometricProvider
+import com.gympro.domain.dto.BiometricType
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreateSubscriptionRequest
 import com.gympro.domain.dto.DebtSettlementRequest
@@ -30,6 +34,7 @@ import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.rbac.Permission
 import com.gympro.domain.rbac.RbacPolicy
+import com.gympro.domain.repository.BiometricRepository
 import com.gympro.domain.repository.MemberRepository
 import com.gympro.domain.repository.RetentionSmsRepository
 import com.gympro.domain.repository.SubscriptionRepository
@@ -92,12 +97,26 @@ data class MembersUiState(
     val isUploadingPhoto: Boolean = false,
     val atRiskMembers: List<AtRiskMemberDto> = emptyList(),
     val sendingReminderMemberIds: Set<String> = emptySet(),
+    // Phase 3: Biometric credentials
+    val biometrics: List<BiometricCredentialSummaryDto> = emptyList(),
+    val isLoadingBiometrics: Boolean = false,
+    val biometricErrorMessage: String? = null,
+    val isEnrollingBiometric: Boolean = false,
+    val revokingBiometricId: String? = null,
+    val showEnrollBiometricDialog: Boolean = false,
+    val biometricConsent: Boolean = false,
+    val biometricType: BiometricType = BiometricType.FINGERPRINT,
+    val biometricProvider: BiometricProvider = BiometricProvider.LOCAL_USB,
+    val biometricTemplateInput: String = "",
+    val biometricQualityInput: String = "",
+    val biometricTemplateError: String? = null,
 )
 
 class MembersViewModel(
     private val memberRepository: MemberRepository,
     private val subscriptionRepository: SubscriptionRepository,
     private val retentionSmsRepository: RetentionSmsRepository? = null,
+    private val biometricRepository: BiometricRepository? = null,
     val photoStore: MemberPhotoStore? = null,
 ) : ViewModel() {
 
@@ -254,6 +273,7 @@ class MembersViewModel(
                     _uiState.update { it.copy(selectedMemberDetail = detail, isLoadingDetail = false) }
                     loadWalletLedger(memberId)
                     loadDebtLedger(memberId)
+                    loadBiometrics(memberId)
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -298,6 +318,175 @@ class MembersViewModel(
                 selectedMemberDetail = null,
                 walletLedger = emptyList(),
                 debtLedger = emptyList(),
+                biometrics = emptyList(),
+                biometricErrorMessage = null,
+                showEnrollBiometricDialog = false,
+                biometricConsent = false,
+                biometricTemplateInput = "",
+                biometricQualityInput = "",
+                biometricTemplateError = null,
+            )
+        }
+    }
+
+    fun loadBiometrics(memberId: String) {
+        val repo = biometricRepository ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingBiometrics = true, biometricErrorMessage = null) }
+            repo.listBiometrics(memberId).fold(
+                onSuccess = { list ->
+                    _uiState.update { state ->
+                        if (state.selectedMemberDetail?.member?.id == memberId) {
+                            state.copy(
+                                biometrics = list,
+                                isLoadingBiometrics = false,
+                                biometricErrorMessage = null,
+                            )
+                        } else {
+                            state.copy(isLoadingBiometrics = false, biometricErrorMessage = null)
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        if (state.selectedMemberDetail?.member?.id == memberId) {
+                            state.copy(
+                                isLoadingBiometrics = false,
+                                biometricErrorMessage = err.toUserMessageFa(),
+                            )
+                        } else {
+                            state.copy(isLoadingBiometrics = false)
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    fun openEnrollBiometricDialog() {
+        _uiState.update {
+            it.copy(
+                showEnrollBiometricDialog = true,
+                biometricConsent = false,
+                biometricType = BiometricType.FINGERPRINT,
+                biometricProvider = BiometricProvider.LOCAL_USB,
+                biometricTemplateInput = "",
+                biometricQualityInput = "",
+                biometricTemplateError = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun dismissEnrollBiometricDialog() {
+        if (_uiState.value.isEnrollingBiometric) return
+        _uiState.update { it.copy(showEnrollBiometricDialog = false, biometricTemplateError = null) }
+    }
+
+    fun onBiometricConsentChange(checked: Boolean) {
+        _uiState.update { it.copy(biometricConsent = checked, errorMessage = null) }
+    }
+
+    fun onBiometricTypeChange(type: BiometricType) {
+        _uiState.update { it.copy(biometricType = type, errorMessage = null) }
+    }
+
+    fun onBiometricProviderChange(provider: BiometricProvider) {
+        _uiState.update { it.copy(biometricProvider = provider, errorMessage = null) }
+    }
+
+    fun onBiometricTemplateChange(value: String) {
+        _uiState.update {
+            it.copy(biometricTemplateInput = value, biometricTemplateError = null, errorMessage = null)
+        }
+    }
+
+    fun onBiometricQualityChange(value: String) {
+        _uiState.update { it.copy(biometricQualityInput = value, errorMessage = null) }
+    }
+
+    fun confirmEnrollBiometric() {
+        val state = _uiState.value
+        val repo = biometricRepository ?: return
+        if (state.isEnrollingBiometric) return
+        val memberId = state.selectedMemberDetail?.member?.id ?: return
+        if (!state.biometricConsent) {
+            _uiState.update { it.copy(biometricTemplateError = "رضایت عضو برای ثبت داده بیومتریک الزامی است.") }
+            return
+        }
+        val template = state.biometricTemplateInput.trim()
+        if (template.isEmpty()) {
+            _uiState.update { it.copy(biometricTemplateError = "قالب بیومتریک رمزنگاری‌شده الزامی است.") }
+            return
+        }
+        val qualityText = state.biometricQualityInput.trim()
+        val quality = qualityText.toDoubleOrNull()
+        if (qualityText.isNotEmpty() && (quality == null || quality < 0.0 || quality > 1.0)) {
+            _uiState.update { it.copy(biometricTemplateError = "امتیاز کیفیت باید عددی بین ۰ تا ۱ باشد.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEnrollingBiometric = true, errorMessage = null) }
+            repo.enrollBiometric(
+                memberId = memberId,
+                request = BiometricEnrollRequest(
+                    memberId = memberId,
+                    type = state.biometricType,
+                    provider = state.biometricProvider,
+                    templateEncrypted = template,
+                    qualityScore = quality,
+                    consentGiven = true,
+                ),
+            ).fold(
+                onSuccess = { created ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isEnrollingBiometric = false,
+                            showEnrollBiometricDialog = false,
+                            biometricTemplateInput = "",
+                            biometricQualityInput = "",
+                            biometricConsent = false,
+                            biometricTemplateError = null,
+                            biometrics = cur.biometrics.filterNot { it.id == created.id } + created,
+                            biometricErrorMessage = null,
+                            successMessage = "داده بیومتریک جدید برای ${cur.selectedMemberDetail?.member?.fullName ?: "عضو"} ثبت شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isEnrollingBiometric = false, errorMessage = err.toUserMessageFa())
+                    }
+                },
+            )
+        }
+    }
+
+    fun revokeBiometric(credentialId: String) {
+        val state = _uiState.value
+        val repo = biometricRepository ?: return
+        if (state.revokingBiometricId != null) return
+        val memberId = state.selectedMemberDetail?.member?.id ?: return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(revokingBiometricId = credentialId, errorMessage = null) }
+            repo.revokeBiometric(memberId, credentialId).fold(
+                onSuccess = { revoked ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            revokingBiometricId = null,
+                            biometrics = cur.biometrics.filterNot { it.id == revoked.id },
+                            biometricErrorMessage = null,
+                            successMessage = "داده بیومتریک حذف شد.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(revokingBiometricId = null, errorMessage = err.toUserMessageFa())
+                    }
+                },
             )
         }
     }

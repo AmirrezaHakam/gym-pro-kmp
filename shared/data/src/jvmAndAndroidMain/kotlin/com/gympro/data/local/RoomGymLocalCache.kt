@@ -1,5 +1,8 @@
 package com.gympro.data.local
 
+import androidx.room.execSQL
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.ShiftDetailDto
@@ -18,6 +21,28 @@ class RoomGymLocalCache(
     private val db: GymCacheDatabase,
     private val json: Json,
 ) : GymLocalCache {
+    override suspend fun <T> withScope(
+        isCurrent: () -> Boolean,
+        storageScope: () -> String?,
+        block: suspend GymLocalCache.() -> T,
+    ): T? = db.useWriterConnection { connection ->
+        connection.immediateTransaction {
+            if (!isCurrent()) return@immediateTransaction null
+            val scope = storageScope()
+            val scopeDao = db.cacheScopeDao()
+            if (scopeDao.owner() != scope) {
+                for (table in sessionTables) execSQL("DELETE FROM $table")
+                if (scope == null) scopeDao.clear() else scopeDao.save(CacheScopeEntity(storageScope = scope))
+            }
+            if (scope == null) null else block(this@RoomGymLocalCache)
+        }
+    }
+
+    private val sessionTables = listOf(
+        "members_cache", "membership_plans_cache", "subscriptions_cache", "lockers_cache",
+        "active_check_ins_cache", "current_shift_cache", "pending_mutations", "products_cache",
+        "invoices_cache", "expenses_cache", "shifts_history_cache", "dashboard_snapshot_cache",
+    )
 
     override suspend fun getCurrentShift(): ShiftDetailDto? =
         db.shiftDao().getCurrent()?.toDomain(json)

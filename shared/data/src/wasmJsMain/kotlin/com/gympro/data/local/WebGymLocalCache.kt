@@ -17,6 +17,8 @@ import kotlinx.coroutines.sync.withLock
 
 class WebGymLocalCache : GymLocalCache {
     private val mutex = Mutex()
+    private val scopeMutex = Mutex()
+    private var owner: String? = null
 
     private var currentShift: ShiftDetailDto? = null
     private val shiftHistory = linkedMapOf<String, ShiftSummaryDto>()
@@ -29,6 +31,32 @@ class WebGymLocalCache : GymLocalCache {
     private val invoices = linkedMapOf<String, Invoice>()
     private val expenses = linkedMapOf<String, Expense>()
     private var latestDashboard: OwnerDashboardDto? = null
+
+    override suspend fun <T> withScope(
+        isCurrent: () -> Boolean,
+        storageScope: () -> String?,
+        block: suspend GymLocalCache.() -> T,
+    ): T? = scopeMutex.withLock {
+        if (!isCurrent()) return@withLock null
+        val scope = storageScope()
+        if (owner != scope) {
+            mutex.withLock {
+                currentShift = null
+                shiftHistory.clear()
+                members.clear()
+                plans.clear()
+                subscriptions.clear()
+                lockers.clear()
+                activeCheckIns.clear()
+                products.clear()
+                invoices.clear()
+                expenses.clear()
+                latestDashboard = null
+                owner = scope
+            }
+        }
+        if (scope == null) null else block(this)
+    }
 
     override suspend fun getCurrentShift(): ShiftDetailDto? = mutex.withLock { currentShift }
 

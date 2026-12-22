@@ -14,6 +14,8 @@ data class TokenSession(
     val expiresAtMs: Long,
     val staff: StaffSummaryDto,
     val deviceId: String,
+    val serverBaseUrl: String? = null,
+    val cacheSessionId: String? = null,
 )
 
 interface TokenStore {

@@ -8,6 +8,7 @@ import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.SendReminderRequest
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.SmsLog
+import com.gympro.domain.model.SmsSendStatus
 import com.gympro.domain.model.StaffRole
 import com.gympro.server.plugins.requireRoles
 import com.gympro.server.plugins.requireStaff
@@ -151,6 +152,7 @@ fun Route.registerSlice3Routes(
                         call = call,
                         staffId = staff.staffId,
                         successStatus = HttpStatusCode.Created,
+                        outcomeIsUncertain = { it.status == SmsSendStatus.FAILED },
                     ) { req ->
                         smsService.sendReminder(staff.staffId, req)
                     }

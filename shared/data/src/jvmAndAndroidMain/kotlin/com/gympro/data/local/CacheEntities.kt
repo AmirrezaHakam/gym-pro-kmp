@@ -29,6 +29,9 @@ import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionStatus
 import kotlinx.serialization.json.Json
 
+@Entity(tableName = "cache_scope")
+data class CacheScopeEntity(@PrimaryKey val id: Int = 1, val storageScope: String)
+
 @Entity(tableName = "members_cache")
 data class MemberEntity(
     @PrimaryKey val id: String,

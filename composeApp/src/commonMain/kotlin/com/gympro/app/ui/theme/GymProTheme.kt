@@ -1,7 +1,9 @@
 package com.gympro.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -10,8 +12,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.gympro.data.storage.THEME_MODE_DARK
 import com.gympro.data.storage.THEME_MODE_LIGHT
 import com.gympro.data.storage.THEME_MODE_SYSTEM
@@ -150,6 +154,48 @@ private val GymDarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFECACA),
 )
 
+object GymRadii {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 10.dp
+    val iconContainer = 12.dp
+    val lg = 14.dp
+    val xl = 20.dp
+    val full = 9999.dp
+}
+
+object GymSpacing {
+    val xxs = 4.dp
+    val xs = 8.dp
+    val item = 10.dp
+    val sm = 12.dp
+    val card = 14.dp
+    val md = 16.dp
+    val cardLg = 18.dp
+    val lg = 20.dp
+    val xl = 24.dp
+    val section = 28.dp
+    val minTouchTarget = 48.dp
+}
+
+object GymElevation {
+    val none = 0.dp
+    val card = 1.dp
+    val border = 1.dp
+}
+
+val GymShapes = Shapes(
+    extraSmall = RoundedCornerShape(GymRadii.xs),
+    small = RoundedCornerShape(GymRadii.sm),
+    medium = RoundedCornerShape(GymRadii.md),
+    large = RoundedCornerShape(GymRadii.lg),
+    extraLarge = RoundedCornerShape(GymRadii.xl),
+)
+
+private const val TABULAR_NUMS_FEATURE = "tnum"
+
+fun TextStyle.withTabularNums(): TextStyle = copy(fontFeatureSettings = TABULAR_NUMS_FEATURE)
+
 @Composable
 fun appFontFamily(): FontFamily = FontFamily(
     Font(Res.font.Vazirmatn_Regular, weight = FontWeight.Normal),
@@ -164,18 +210,18 @@ fun appTypography(): Typography {
         displayLarge = base.displayLarge.copy(fontFamily = family),
         displayMedium = base.displayMedium.copy(fontFamily = family),
         displaySmall = base.displaySmall.copy(fontFamily = family),
-        headlineLarge = base.headlineLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        headlineMedium = base.headlineMedium.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        titleMedium = base.titleMedium.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        titleSmall = base.titleSmall.copy(fontFamily = family, fontWeight = FontWeight.Bold),
+        headlineLarge = base.headlineLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        headlineMedium = base.headlineMedium.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        titleMedium = base.titleMedium.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        titleSmall = base.titleSmall.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
         bodyLarge = base.bodyLarge.copy(fontFamily = family),
         bodyMedium = base.bodyMedium.copy(fontFamily = family),
         bodySmall = base.bodySmall.copy(fontFamily = family),
-        labelLarge = base.labelLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        labelMedium = base.labelMedium.copy(fontFamily = family),
-        labelSmall = base.labelSmall.copy(fontFamily = family),
+        labelLarge = base.labelLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        labelMedium = base.labelMedium.copy(fontFamily = family, fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        labelSmall = base.labelSmall.copy(fontFamily = family, fontFeatureSettings = TABULAR_NUMS_FEATURE),
     )
 }
 
@@ -195,6 +241,7 @@ fun GymProTheme(
     CompositionLocalProvider(LocalGymSemanticColors provides semanticColors) {
         MaterialTheme(
             colorScheme = colorScheme,
+            shapes = GymShapes,
             typography = appTypography(),
             content = content,
         )

@@ -7,7 +7,9 @@ import com.gympro.data.remote.clearCachedBearerTokens
 import com.gympro.data.repository.AdminRepositoryImpl
 import com.gympro.data.repository.AuditRepositoryImpl
 import com.gympro.data.repository.AuthRepositoryImpl
+import com.gympro.data.repository.BiometricRepositoryImpl
 import com.gympro.data.repository.CheckInRepositoryImpl
+import com.gympro.data.repository.GateAndLockerRepositoryImpl
 import com.gympro.data.repository.DashboardRepositoryImpl
 import com.gympro.data.repository.ExpenseRepositoryImpl
 import com.gympro.data.repository.LockerAdminRepository
@@ -27,7 +29,9 @@ import com.gympro.domain.hardware.ReceiptPrinter
 import com.gympro.domain.repository.AdminRepository
 import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
+import com.gympro.domain.repository.BiometricRepository
 import com.gympro.domain.repository.CheckInRepository
+import com.gympro.domain.repository.GateAndLockerRepository
 import com.gympro.domain.repository.DashboardRepository
 import com.gympro.domain.repository.ExpenseRepository
 import com.gympro.domain.repository.MemberRepository
@@ -47,7 +51,7 @@ expect fun platformDataModule(): Module
 
 fun dataModule(): Module = module {
     single<Json> { HttpClientFactory.createJson() }
-    single { SessionManager(tokenStore = get()) }
+    single { SessionManager(tokenStore = get(), appConfigStore = get()) }
     single {
         val sessionManager: SessionManager = get()
         var httpClientRef: HttpClient? = null
@@ -171,6 +175,19 @@ fun dataModule(): Module = module {
     }
     single<RetentionSmsRepository> {
         RetentionSmsRepositoryImpl(
+            api = get(),
+            sessionManager = get(),
+        )
+    }
+
+    single<GateAndLockerRepository> {
+        GateAndLockerRepositoryImpl(
+            api = get(),
+            sessionManager = get(),
+        )
+    }
+    single<BiometricRepository> {
+        BiometricRepositoryImpl(
             api = get(),
             sessionManager = get(),
         )

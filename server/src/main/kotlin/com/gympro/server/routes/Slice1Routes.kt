@@ -2,7 +2,6 @@ package com.gympro.server.routes
 
 import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CreateCheckInRequest
-import com.gympro.domain.dto.CreateLockerRequest
 import com.gympro.domain.dto.CreateMemberRequest
 import com.gympro.domain.dto.CreatePlanRequest
 import com.gympro.domain.dto.CreateStaffRequest
@@ -13,7 +12,6 @@ import com.gympro.domain.dto.LoginRequest
 import com.gympro.domain.dto.OpenShiftRequest
 import com.gympro.domain.dto.PinSwitchRequest
 import com.gympro.domain.dto.RefreshTokenRequest
-import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.UpdateMemberRequest
 import com.gympro.domain.dto.UpdatePlanRequest
 import com.gympro.domain.dto.UploadMemberPhotoRequest
@@ -23,6 +21,7 @@ import com.gympro.domain.model.StaffRole
 import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.DatabaseHandle
 import com.gympro.server.plugins.AppException
+import com.gympro.server.plugins.receiveBoundedBytes
 import com.gympro.server.plugins.requireRoles
 import com.gympro.server.plugins.requireStaff
 import com.gympro.server.service.AuthService
@@ -52,11 +51,17 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import java.util.Base64
+
+private const val MAX_PHOTO_BASE64_CHARS = ((MemberPhotoService.MAX_PHOTO_BYTES + 2) / 3) * 4
+private const val MAX_PHOTO_JSON_BYTES = MAX_PHOTO_BASE64_CHARS + 1024
 
 fun Route.registerSlice1Routes(
     config: ServerConfig,
     dbHandle: DatabaseHandle,
+    json: Json,
     idempotency: IdempotencyService,
     authService: AuthService,
     shiftService: ShiftService,
@@ -247,8 +252,28 @@ fun Route.registerSlice1Routes(
                     val memberId = call.parameters["id"]!!
                     val contentType = call.request.contentType()
                     val bytes = if (contentType.match(ContentType.Application.Json)) {
-                        val req = call.receive<UploadMemberPhotoRequest>()
+                        val raw = call.receiveBoundedBytes(MAX_PHOTO_JSON_BYTES, "PHOTO_TOO_LARGE")
+                        val req = try {
+                            json.decodeFromString<UploadMemberPhotoRequest>(raw.decodeToString())
+                        } catch (_: SerializationException) {
+                            throw AppException(
+                                status = HttpStatusCode.BadRequest,
+                                code = "VALIDATION_ERROR",
+                                messageFa = "ساختار بدنه درخواست نامعتبر است.",
+                            )
+                        }
                         val cleaned = req.base64Data.substringAfter("base64,", req.base64Data).trim()
+                        val padding = cleaned.takeLast(2).count { it == '=' }
+                        if (cleaned.length > MAX_PHOTO_BASE64_CHARS ||
+                            cleaned.length * 3 / 4 - padding > MemberPhotoService.MAX_PHOTO_BYTES
+                        ) {
+                            throw AppException(
+                                status = HttpStatusCode.PayloadTooLarge,
+                                code = "PHOTO_TOO_LARGE",
+                                messageFa = "حجم تصویر بیش از حد مجاز است.",
+                                details = mapOf("maxBytes" to MemberPhotoService.MAX_PHOTO_BYTES.toString()),
+                            )
+                        }
                         runCatching { Base64.getDecoder().decode(cleaned) }.getOrElse {
                             throw AppException(
                                 status = HttpStatusCode.BadRequest,
@@ -257,7 +282,7 @@ fun Route.registerSlice1Routes(
                             )
                         }
                     } else {
-                        call.receive<ByteArray>()
+                        call.receiveBoundedBytes(MemberPhotoService.MAX_PHOTO_BYTES, "PHOTO_TOO_LARGE")
                     }
                     val updated = withContext(Dispatchers.IO) {
                         memberPhotoService.uploadPhoto(staff.staffId, memberId, bytes)
@@ -350,36 +375,7 @@ fun Route.registerSlice1Routes(
                 }
             }
 
-            // Lockers
-            route("/lockers") {
-                get {
-                    val zone = call.request.queryParameters["zone"]
-                    call.respond(HttpStatusCode.OK, ItemsResponse(checkInAndLockerService.listLockers(zone)))
-                }
-                requireRoles(StaffRole.OWNER, StaffRole.MANAGER) {
-                    post {
-                        val staff = call.requireStaff()
-                        idempotency.executeIdempotent<CreateLockerRequest, _>(
-                            call = call,
-                            staffId = staff.staffId,
-                            successStatus = HttpStatusCode.Created,
-                        ) { req ->
-                            checkInAndLockerService.createLockerInTx(staff.staffId, req)
-                        }
-                    }
-                    patch("/{id}") {
-                        val staff = call.requireStaff()
-                        val lockerId = call.parameters["id"]!!
-                        idempotency.executeIdempotent<UpdateLockerRequest, _>(
-                            call = call,
-                            staffId = staff.staffId,
-                            successStatus = HttpStatusCode.OK,
-                        ) { req ->
-                            checkInAndLockerService.updateLockerInTx(staff.staffId, lockerId, req)
-                        }
-                    }
-                }
-            }
+            // Lockers are registered in registerPhase2Routes.
 
             // Check-Ins
             route("/check-ins") {

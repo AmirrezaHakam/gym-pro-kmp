@@ -1,7 +1,11 @@
 package com.gympro.domain.repository
 
+import com.gympro.domain.dto.AccessScanRequest
+import com.gympro.domain.dto.AccessScanResultDto
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
+import com.gympro.domain.dto.BiometricCredentialSummaryDto
+import com.gympro.domain.dto.BiometricEnrollRequest
 import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
@@ -22,6 +26,11 @@ import com.gympro.domain.dto.DebtSettlementResponse
 import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.LiveEventDto
+import com.gympro.domain.dto.LockerCreateRequest
+import com.gympro.domain.dto.LockerGender
+import com.gympro.domain.dto.LockerStatus
+import com.gympro.domain.dto.LockerUpdateRequest
+import com.gympro.domain.dto.LockerViewDto
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
@@ -96,6 +105,30 @@ interface CheckInRepository {
     suspend fun checkOut(checkInId: String, idempotencyKey: String): Result<CheckInResultDto>
     suspend fun voidCheckIn(checkInId: String, reason: String, idempotencyKey: String): Result<CheckInResultDto>
     suspend fun listLockers(zone: String? = null): Result<List<Locker>>
+}
+
+interface GateAndLockerRepository {
+    suspend fun scanAccess(request: AccessScanRequest): Result<AccessScanResultDto>
+    suspend fun listLockers(
+        status: LockerStatus? = null,
+        gender: LockerGender? = null,
+        zone: String? = null,
+    ): Result<List<LockerViewDto>>
+    suspend fun createLocker(request: LockerCreateRequest): Result<LockerViewDto>
+    suspend fun updateLocker(lockerId: String, request: LockerUpdateRequest): Result<LockerViewDto>
+    suspend fun forceReleaseLocker(lockerId: String): Result<LockerViewDto>
+}
+
+interface BiometricRepository {
+    suspend fun enrollBiometric(
+        memberId: String,
+        request: BiometricEnrollRequest,
+    ): Result<BiometricCredentialSummaryDto>
+    suspend fun listBiometrics(memberId: String): Result<List<BiometricCredentialSummaryDto>>
+    suspend fun revokeBiometric(
+        memberId: String,
+        credentialId: String,
+    ): Result<BiometricCredentialSummaryDto>
 }
 
 interface ProductRepository {

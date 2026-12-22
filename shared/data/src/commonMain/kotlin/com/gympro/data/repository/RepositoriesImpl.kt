@@ -7,8 +7,12 @@ import com.gympro.data.remote.LiveMetricsSocketClient
 import com.gympro.data.remote.clearCachedBearerTokens
 import com.gympro.data.storage.AppConfigStore
 import com.gympro.data.storage.TokenSession
+import com.gympro.domain.dto.AccessScanRequest
+import com.gympro.domain.dto.AccessScanResultDto
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
+import com.gympro.domain.dto.BiometricCredentialSummaryDto
+import com.gympro.domain.dto.BiometricEnrollRequest
 import com.gympro.domain.dto.AtRiskMemberDto
 import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
@@ -32,6 +36,10 @@ import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.LiveEventDto
 import com.gympro.domain.dto.LoginRequest
+import com.gympro.domain.dto.LockerCreateRequest
+import com.gympro.domain.dto.LockerGender
+import com.gympro.domain.dto.LockerUpdateRequest
+import com.gympro.domain.dto.LockerViewDto
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
@@ -58,6 +66,7 @@ import com.gympro.domain.dto.VoidCheckInRequest
 import com.gympro.domain.dto.VoidInvoiceRequest
 import com.gympro.domain.dto.WalletTopUpRequest
 import com.gympro.domain.dto.WalletTopUpResponse
+import com.gympro.domain.dto.LockerStatus as LockerStatusDto
 import com.gympro.domain.model.AuditLog
 import com.gympro.domain.model.AuditSeverity
 import com.gympro.domain.model.CashLedgerEntry
@@ -77,7 +86,9 @@ import com.gympro.domain.model.WalletLedgerEntry
 import com.gympro.domain.repository.AdminRepository
 import com.gympro.domain.repository.AuditRepository
 import com.gympro.domain.repository.AuthRepository
+import com.gympro.domain.repository.BiometricRepository
 import com.gympro.domain.repository.CheckInRepository
+import com.gympro.domain.repository.GateAndLockerRepository
 import com.gympro.domain.repository.DashboardRepository
 import com.gympro.domain.repository.ExpenseRepository
 import com.gympro.domain.repository.MemberRepository
@@ -115,6 +126,7 @@ class AuthRepositoryImpl(
         deviceId: String,
         deviceName: String,
     ): Result<AuthResponse> = executeOnline(sessionManager) {
+        val serverBaseUrl = appConfigStore.getServerBaseUrl()
         val resp = api.login(
             LoginRequest(
                 identifier = identifier,
@@ -130,6 +142,7 @@ class AuthRepositoryImpl(
                 expiresAtMs = resp.expiresAtMs,
                 staff = resp.staff,
                 deviceId = deviceId,
+                serverBaseUrl = serverBaseUrl,
             )
         )
         httpClient.clearCachedBearerTokens()
@@ -146,6 +159,7 @@ class AuthRepositoryImpl(
         pin: String,
         deviceId: String,
     ): Result<AuthResponse> = executeOnline(sessionManager) {
+        val serverBaseUrl = appConfigStore.getServerBaseUrl()
         val resp = api.pinSwitch(
             PinSwitchRequest(
                 targetStaffId = targetStaffId,
@@ -160,6 +174,7 @@ class AuthRepositoryImpl(
                 expiresAtMs = resp.expiresAtMs,
                 staff = resp.staff,
                 deviceId = deviceId,
+                serverBaseUrl = serverBaseUrl,
             )
         )
         httpClient.clearCachedBearerTokens()
@@ -214,13 +229,14 @@ class ShiftRepositoryImpl(
 ) : ShiftRepository {
 
     override suspend fun getCurrentShift(): Result<ShiftDetailDto?> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.getCurrentShift()
             sessionManager.markOnline()
             if (remote == null) {
-                cache.clearCurrentShift()
+                operationCache.clearCurrentShift()
             } else {
-                cache.saveCurrentShift(remote)
+                operationCache.saveCurrentShift(remote)
             }
             Result.success(remote)
         } catch (ce: CancellationException) {
@@ -228,7 +244,7 @@ class ShiftRepositoryImpl(
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                Result.success(cache.getCurrentShift())
+                Result.success(operationCache.getCurrentShift())
             } else {
                 Result.failure(ex)
             }
@@ -241,8 +257,9 @@ class ShiftRepositoryImpl(
         request: OpenShiftRequest,
         idempotencyKey: String,
     ): Result<ShiftDetailDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val opened = api.openShift(request, idempotencyKey)
-        cache.saveCurrentShift(opened)
+        operationCache.saveCurrentShift(opened)
         opened
     }
 
@@ -251,8 +268,9 @@ class ShiftRepositoryImpl(
         request: CloseShiftRequest,
         idempotencyKey: String,
     ): Result<ShiftDetailDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val closed = api.closeShift(shiftId, request, idempotencyKey)
-        cache.clearCurrentShift()
+        operationCache.clearCurrentShift()
         closed
     }
 
@@ -260,10 +278,11 @@ class ShiftRepositoryImpl(
         page: Int,
         pageSize: Int,
     ): Result<PagedResponse<ShiftSummaryDto>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.listShifts(page, pageSize)
             sessionManager.markOnline()
-            cache.upsertShiftHistory(remote.items)
+            operationCache.upsertShiftHistory(remote.items)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
@@ -273,8 +292,8 @@ class ShiftRepositoryImpl(
                 val safePage = page.coerceAtLeast(1)
                 val safeSize = pageSize.coerceIn(1, 100)
                 val offset = (safePage - 1) * safeSize
-                val cached = cache.listShiftHistory(safeSize, offset)
-                val total = cache.countShiftHistory()
+                val cached = operationCache.listShiftHistory(safeSize, offset)
+                val total = operationCache.countShiftHistory()
                 Result.success(PagedResponse(items = cached, page = safePage, pageSize = safeSize, totalCount = total))
             } else {
                 Result.failure(ex)
@@ -304,13 +323,14 @@ class MemberRepositoryImpl(
         page: Int,
         pageSize: Int,
     ): Result<PagedResponse<MemberSummaryDto>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.searchMembers(query = query, page = page, pageSize = pageSize)
             sessionManager.markOnline()
-            cache.upsertMembers(remote.items.map { it.member })
+            operationCache.upsertMembers(remote.items.map { it.member })
             val activeSubs = remote.items.mapNotNull { it.activeSubscription }
             if (activeSubs.isNotEmpty()) {
-                cache.upsertSubscriptions(activeSubs)
+                operationCache.upsertSubscriptions(activeSubs)
             }
             Result.success(remote)
         } catch (ce: CancellationException) {
@@ -321,10 +341,10 @@ class MemberRepositoryImpl(
                 val safePage = page.coerceAtLeast(1)
                 val safeSize = pageSize.coerceIn(1, 100)
                 val offset = (safePage - 1) * safeSize
-                val members = cache.searchMembers(query.trim(), safeSize, offset)
-                val total = cache.countMembers(query.trim())
+                val members = operationCache.searchMembers(query.trim(), safeSize, offset)
+                val total = operationCache.countMembers(query.trim())
                 val summaries = members.map { member ->
-                    val subs = cache.getSubscriptionsByMemberId(member.id)
+                    val subs = operationCache.getSubscriptionsByMemberId(member.id)
                     val activeSub = subs.firstOrNull {
                         it.status == SubscriptionStatus.ACTIVE || it.status == SubscriptionStatus.FROZEN
                     }
@@ -347,20 +367,21 @@ class MemberRepositoryImpl(
     }
 
     override suspend fun getMemberDetail(memberId: String): Result<MemberDetailDto> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.getMemberDetail(memberId)
             sessionManager.markOnline()
-            cache.upsertMember(remote.member)
-            cache.upsertSubscriptions(remote.subscriptions)
+            operationCache.upsertMember(remote.member)
+            operationCache.upsertSubscriptions(remote.subscriptions)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                val cachedMember = cache.getMemberById(memberId)
+                val cachedMember = operationCache.getMemberById(memberId)
                 if (cachedMember != null) {
-                    val subs = cache.getSubscriptionsByMemberId(memberId)
+                    val subs = operationCache.getSubscriptionsByMemberId(memberId)
                     Result.success(
                         MemberDetailDto(
                             member = cachedMember,
@@ -383,8 +404,9 @@ class MemberRepositoryImpl(
         request: CreateMemberRequest,
         idempotencyKey: String,
     ): Result<MemberDetailDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val created = api.createMember(request, idempotencyKey)
-        cache.upsertMember(created.member)
+        operationCache.upsertMember(created.member)
         created
     }
 
@@ -393,9 +415,10 @@ class MemberRepositoryImpl(
         request: UpdateMemberRequest,
         idempotencyKey: String,
     ): Result<MemberDetailDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val updated = api.updateMember(memberId, request, idempotencyKey)
-        cache.upsertMember(updated.member)
-        cache.upsertSubscriptions(updated.subscriptions)
+        operationCache.upsertMember(updated.member)
+        operationCache.upsertSubscriptions(updated.subscriptions)
         updated
     }
 
@@ -404,9 +427,10 @@ class MemberRepositoryImpl(
         request: WalletTopUpRequest,
         idempotencyKey: String,
     ): Result<WalletTopUpResponse> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val resp = api.topUpWallet(memberId, request, idempotencyKey)
-        cache.getMemberById(memberId)?.let { cached ->
-            cache.upsertMember(cached.copy(walletBalanceToman = resp.newBalanceToman))
+        operationCache.getMemberById(memberId)?.let { cached ->
+            operationCache.upsertMember(cached.copy(walletBalanceToman = resp.newBalanceToman))
         }
         resp
     }
@@ -424,8 +448,9 @@ class MemberRepositoryImpl(
         request: DebtSettlementRequest,
         idempotencyKey: String,
     ): Result<DebtSettlementResponse> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val resp = api.settleDebt(memberId, request, idempotencyKey)
-        cache.upsertMember(resp.member)
+        operationCache.upsertMember(resp.member)
         resp
     }
 
@@ -442,8 +467,9 @@ class MemberRepositoryImpl(
         imageBytes: ByteArray,
         contentType: String,
     ): Result<Member> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val updated = api.uploadMemberPhoto(memberId, imageBytes, contentType)
-        cache.upsertMember(updated)
+        operationCache.upsertMember(updated)
         updated
     }
 
@@ -460,17 +486,18 @@ class SubscriptionRepositoryImpl(
 ) : SubscriptionRepository {
 
     override suspend fun listPlans(activeOnly: Boolean): Result<List<MembershipPlan>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.listPlans(activeOnly)
             sessionManager.markOnline()
-            cache.upsertPlans(remote)
+            operationCache.upsertPlans(remote)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                Result.success(cache.listPlans(activeOnly))
+                Result.success(operationCache.listPlans(activeOnly))
             } else {
                 Result.failure(ex)
             }
@@ -483,8 +510,9 @@ class SubscriptionRepositoryImpl(
         request: CreatePlanRequest,
         idempotencyKey: String,
     ): Result<MembershipPlan> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val plan = api.createPlan(request, idempotencyKey)
-        cache.upsertPlan(plan)
+        operationCache.upsertPlan(plan)
         plan
     }
 
@@ -493,8 +521,9 @@ class SubscriptionRepositoryImpl(
         request: UpdatePlanRequest,
         idempotencyKey: String,
     ): Result<MembershipPlan> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val plan = api.updatePlan(planId, request, idempotencyKey)
-        cache.upsertPlan(plan)
+        operationCache.upsertPlan(plan)
         plan
     }
 
@@ -502,8 +531,9 @@ class SubscriptionRepositoryImpl(
         request: CreateSubscriptionRequest,
         idempotencyKey: String,
     ): Result<CreateSubscriptionResponse> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val resp = api.createSubscription(request, idempotencyKey)
-        cache.upsertSubscription(resp.subscription)
+        operationCache.upsertSubscription(resp.subscription)
         resp
     }
 
@@ -512,8 +542,9 @@ class SubscriptionRepositoryImpl(
         request: FreezeSubscriptionRequest,
         idempotencyKey: String,
     ): Result<SubscriptionWithFreezeDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val resp = api.freezeSubscription(subscriptionId, request, idempotencyKey)
-        cache.upsertSubscription(resp.subscription)
+        operationCache.upsertSubscription(resp.subscription)
         resp
     }
 
@@ -521,8 +552,9 @@ class SubscriptionRepositoryImpl(
         subscriptionId: String,
         idempotencyKey: String,
     ): Result<SubscriptionWithFreezeDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val resp = api.unfreezeSubscription(subscriptionId, idempotencyKey)
-        cache.upsertSubscription(resp.subscription)
+        operationCache.upsertSubscription(resp.subscription)
         resp
     }
 }
@@ -534,18 +566,19 @@ class CheckInRepositoryImpl(
 ) : CheckInRepository, LockerAdminRepository {
 
     override suspend fun listActiveCheckIns(): Result<List<ActiveCheckInDto>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.listActiveCheckIns()
             sessionManager.markOnline()
-            cache.clearActiveCheckIns()
-            cache.upsertActiveCheckIns(remote)
+            operationCache.clearActiveCheckIns()
+            operationCache.upsertActiveCheckIns(remote)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                Result.success(cache.listActiveCheckIns())
+                Result.success(operationCache.listActiveCheckIns())
             } else {
                 Result.failure(ex)
             }
@@ -558,11 +591,12 @@ class CheckInRepositoryImpl(
         request: CreateCheckInRequest,
         idempotencyKey: String,
     ): Result<CheckInResultDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val result = api.checkIn(request, idempotencyKey)
-        cache.upsertSubscription(result.subscription)
-        result.locker?.let { cache.upsertLocker(it) }
-        val memberCode = cache.getMemberById(result.checkIn.memberId)?.memberCode ?: ""
-        cache.upsertActiveCheckIn(
+        operationCache.upsertSubscription(result.subscription)
+        result.locker?.let { operationCache.upsertLocker(it) }
+        val memberCode = operationCache.getMemberById(result.checkIn.memberId)?.memberCode ?: ""
+        operationCache.upsertActiveCheckIn(
             ActiveCheckInDto(
                 checkIn = result.checkIn,
                 memberName = result.memberName,
@@ -580,9 +614,10 @@ class CheckInRepositoryImpl(
         checkInId: String,
         idempotencyKey: String,
     ): Result<CheckInResultDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val result = api.checkOut(checkInId, idempotencyKey)
-        cache.deleteActiveCheckInById(checkInId)
-        result.locker?.let { cache.upsertLocker(it) }
+        operationCache.deleteActiveCheckInById(checkInId)
+        result.locker?.let { operationCache.upsertLocker(it) }
         result
     }
 
@@ -591,28 +626,30 @@ class CheckInRepositoryImpl(
         reason: String,
         idempotencyKey: String,
     ): Result<CheckInResultDto> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val result = api.voidCheckIn(checkInId, VoidCheckInRequest(reason), idempotencyKey)
-        cache.deleteActiveCheckInById(checkInId)
-        cache.upsertSubscription(result.subscription)
-        result.locker?.let { cache.upsertLocker(it) }
+        operationCache.deleteActiveCheckInById(checkInId)
+        operationCache.upsertSubscription(result.subscription)
+        result.locker?.let { operationCache.upsertLocker(it) }
         result
     }
 
     override suspend fun listLockers(zone: String?): Result<List<Locker>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
-            val remote = api.listLockers(zone)
+            val remote = api.listLockers(zone = zone).map { it.toLegacyLocker() }
             sessionManager.markOnline()
             if (zone.isNullOrBlank()) {
-                cache.clearLockers()
+                operationCache.clearLockers()
             }
-            cache.upsertLockers(remote)
+            operationCache.upsertLockers(remote)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                Result.success(cache.listLockers(zone))
+                Result.success(operationCache.listLockers(zone))
             } else {
                 Result.failure(ex)
             }
@@ -625,8 +662,9 @@ class CheckInRepositoryImpl(
         request: CreateLockerRequest,
         idempotencyKey: String,
     ): Result<Locker> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val locker = api.createLocker(request, idempotencyKey)
-        cache.upsertLocker(locker)
+        operationCache.upsertLocker(locker)
         locker
     }
 
@@ -635,8 +673,9 @@ class CheckInRepositoryImpl(
         request: UpdateLockerRequest,
         idempotencyKey: String,
     ): Result<Locker> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val locker = api.updateLocker(lockerId, request, idempotencyKey)
-        cache.upsertLocker(locker)
+        operationCache.upsertLocker(locker)
         locker
     }
 }
@@ -653,13 +692,14 @@ class ProductRepositoryImpl(
         lowStockOnly: Boolean,
         activeOnly: Boolean,
     ): Result<List<Product>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.listProducts(query, category, lowStockOnly, activeOnly)
             sessionManager.markOnline()
             if (query.isBlank() && category.isNullOrBlank() && !lowStockOnly && !activeOnly) {
-                cache.clearProducts()
+                operationCache.clearProducts()
             }
-            cache.upsertProducts(remote)
+            operationCache.upsertProducts(remote)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
@@ -667,7 +707,7 @@ class ProductRepositoryImpl(
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
                 Result.success(
-                    cache.listProducts(
+                    operationCache.listProducts(
                         query = query.trim(),
                         category = category?.trim()?.takeIf { it.isNotEmpty() },
                         lowStockOnly = lowStockOnly,
@@ -686,8 +726,9 @@ class ProductRepositoryImpl(
         request: CreateProductRequest,
         idempotencyKey: String,
     ): Result<Product> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val created = api.createProduct(request, idempotencyKey)
-        cache.upsertProduct(created)
+        operationCache.upsertProduct(created)
         created
     }
 
@@ -696,8 +737,9 @@ class ProductRepositoryImpl(
         request: UpdateProductRequest,
         idempotencyKey: String,
     ): Result<Product> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val updated = api.updateProduct(productId, request, idempotencyKey)
-        cache.upsertProduct(updated)
+        operationCache.upsertProduct(updated)
         updated
     }
 
@@ -706,8 +748,9 @@ class ProductRepositoryImpl(
         request: StockInRequest,
         idempotencyKey: String,
     ): Result<Product> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val updated = api.stockIn(productId, request, idempotencyKey)
-        cache.upsertProduct(updated)
+        operationCache.upsertProduct(updated)
         updated
     }
 
@@ -716,8 +759,9 @@ class ProductRepositoryImpl(
         request: AdjustInventoryRequest,
         idempotencyKey: String,
     ): Result<Product> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val updated = api.adjustInventory(productId, request, idempotencyKey)
-        cache.upsertProduct(updated)
+        operationCache.upsertProduct(updated)
         updated
     }
 
@@ -740,8 +784,9 @@ class PosRepositoryImpl(
         request: PosCheckoutRequest,
         idempotencyKey: String,
     ): Result<Invoice> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val invoice = api.posCheckout(request, idempotencyKey)
-        cache.upsertInvoice(invoice)
+        operationCache.upsertInvoice(invoice)
         invoice
     }
 
@@ -752,10 +797,11 @@ class PosRepositoryImpl(
         page: Int,
         pageSize: Int,
     ): Result<PagedResponse<Invoice>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.listInvoices(shiftId, memberId, status, page, pageSize)
             sessionManager.markOnline()
-            cache.upsertInvoices(remote.items)
+            operationCache.upsertInvoices(remote.items)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
@@ -767,14 +813,14 @@ class PosRepositoryImpl(
                 val offset = (safePage - 1) * safeSize
                 val normalizedShift = shiftId?.takeIf { it.isNotBlank() }
                 val normalizedMember = memberId?.takeIf { it.isNotBlank() }
-                val cached = cache.listInvoices(
+                val cached = operationCache.listInvoices(
                     shiftId = normalizedShift,
                     memberId = normalizedMember,
                     status = status,
                     limit = safeSize,
                     offset = offset,
                 )
-                val total = cache.countInvoices(
+                val total = operationCache.countInvoices(
                     shiftId = normalizedShift,
                     memberId = normalizedMember,
                     status = status,
@@ -796,17 +842,18 @@ class PosRepositoryImpl(
     }
 
     override suspend fun getInvoiceDetail(invoiceId: String): Result<Invoice> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.getInvoiceDetail(invoiceId)
             sessionManager.markOnline()
-            cache.upsertInvoice(remote)
+            operationCache.upsertInvoice(remote)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                val cached = cache.getInvoiceById(invoiceId)
+                val cached = operationCache.getInvoiceById(invoiceId)
                 if (cached != null) Result.success(cached) else Result.failure(ex)
             } else {
                 Result.failure(ex)
@@ -821,8 +868,9 @@ class PosRepositoryImpl(
         reason: String,
         idempotencyKey: String,
     ): Result<Invoice> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val voided = api.voidInvoice(invoiceId, VoidInvoiceRequest(reason), idempotencyKey)
-        cache.upsertInvoice(voided)
+        operationCache.upsertInvoice(voided)
         voided
     }
 }
@@ -838,10 +886,11 @@ class ExpenseRepositoryImpl(
         page: Int,
         pageSize: Int,
     ): Result<PagedResponse<Expense>> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.listExpenses(shiftId, page, pageSize)
             sessionManager.markOnline()
-            cache.upsertExpenses(remote.items)
+            operationCache.upsertExpenses(remote.items)
             Result.success(remote)
         } catch (ce: CancellationException) {
             throw ce
@@ -852,8 +901,8 @@ class ExpenseRepositoryImpl(
                 val safeSize = pageSize.coerceIn(1, 100)
                 val offset = (safePage - 1) * safeSize
                 val normalizedShift = shiftId?.takeIf { it.isNotBlank() }
-                val cached = cache.listExpenses(normalizedShift, safeSize, offset)
-                val total = cache.countExpenses(normalizedShift)
+                val cached = operationCache.listExpenses(normalizedShift, safeSize, offset)
+                val total = operationCache.countExpenses(normalizedShift)
                 Result.success(PagedResponse(items = cached, page = safePage, pageSize = safeSize, totalCount = total))
             } else {
                 Result.failure(ex)
@@ -867,8 +916,9 @@ class ExpenseRepositoryImpl(
         request: CreateExpenseRequest,
         idempotencyKey: String,
     ): Result<Expense> = executeOnline(sessionManager) {
+        val operationCache = sessionManager.scopedCache(cache)
         val created = api.createExpense(request, idempotencyKey)
-        cache.upsertExpense(created)
+        operationCache.upsertExpense(created)
         created
     }
 }
@@ -881,11 +931,12 @@ class DashboardRepositoryImpl(
 ) : DashboardRepository {
 
     override suspend fun getSummary(fromMs: Long?, toMs: Long?): Result<OwnerDashboardDto> {
+        val operationCache = sessionManager.scopedCache(cache)
         return try {
             val remote = api.getDashboardSummary(fromMs, toMs)
             sessionManager.markOnline()
             if (fromMs == null && toMs == null) {
-                cache.saveLatestDashboard(remote)
+                operationCache.saveLatestDashboard(remote)
             }
             Result.success(remote)
         } catch (ce: CancellationException) {
@@ -893,7 +944,7 @@ class DashboardRepositoryImpl(
         } catch (ex: ApiException) {
             if (ex.isNetworkError) {
                 sessionManager.markOffline()
-                val cached = cache.getLatestDashboard()
+                val cached = operationCache.getLatestDashboard()
                 if (cached != null) Result.success(cached) else Result.failure(ex)
             } else {
                 Result.failure(ex)
@@ -997,6 +1048,66 @@ class RetentionSmsRepositoryImpl(
         api.listSmsLogs(page, pageSize)
     }
 }
+
+class GateAndLockerRepositoryImpl(
+    private val api: GymProApiClient,
+    private val sessionManager: SessionManager,
+) : GateAndLockerRepository {
+    override suspend fun scanAccess(request: AccessScanRequest): Result<AccessScanResultDto> =
+        executeOnline(sessionManager) { api.scanAccess(request) }
+
+    override suspend fun listLockers(
+        status: LockerStatusDto?,
+        gender: LockerGender?,
+        zone: String?,
+    ): Result<List<LockerViewDto>> =
+        executeOnline(sessionManager) { api.listLockers(status = status, gender = gender, zone = zone) }
+
+    override suspend fun createLocker(request: LockerCreateRequest): Result<LockerViewDto> =
+        executeOnline(sessionManager) { api.createLocker(request) }
+
+    override suspend fun updateLocker(
+        lockerId: String,
+        request: LockerUpdateRequest,
+    ): Result<LockerViewDto> =
+        executeOnline(sessionManager) { api.updateLocker(lockerId, request) }
+
+    override suspend fun forceReleaseLocker(lockerId: String): Result<LockerViewDto> =
+        executeOnline(sessionManager) { api.forceReleaseLocker(lockerId) }
+}
+
+class BiometricRepositoryImpl(
+    private val api: GymProApiClient,
+    private val sessionManager: SessionManager,
+) : BiometricRepository {
+    override suspend fun enrollBiometric(
+        memberId: String,
+        request: BiometricEnrollRequest,
+    ): Result<BiometricCredentialSummaryDto> =
+        executeOnline(sessionManager) { api.enrollBiometric(memberId, request) }
+
+    override suspend fun listBiometrics(memberId: String): Result<List<BiometricCredentialSummaryDto>> =
+        executeOnline(sessionManager) { api.listBiometrics(memberId) }
+
+    override suspend fun revokeBiometric(
+        memberId: String,
+        credentialId: String,
+    ): Result<BiometricCredentialSummaryDto> =
+        executeOnline(sessionManager) { api.revokeBiometric(memberId, credentialId) }
+}
+
+private fun LockerViewDto.toLegacyLocker(): Locker = Locker(
+    id = id,
+    lockerNumber = lockerNumber,
+    zone = zone,
+    status = when (status) {
+        LockerStatusDto.AVAILABLE -> LockerStatus.AVAILABLE
+        LockerStatusDto.OCCUPIED -> LockerStatus.OCCUPIED
+        LockerStatusDto.MAINTENANCE -> LockerStatus.OUT_OF_SERVICE
+    },
+    currentCheckInId = currentCheckInId,
+    updatedAtMs = updatedAtMs,
+)
 
 private suspend inline fun <T> executeOnline(
     sessionManager: SessionManager,

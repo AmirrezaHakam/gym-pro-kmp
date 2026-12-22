@@ -6,6 +6,11 @@ import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CreateCheckInRequest
 import com.gympro.domain.dto.CreateLockerRequest
+import com.gympro.domain.dto.LockerCreateRequest as LockerCreateRequestV2
+import com.gympro.domain.dto.LockerGender
+import com.gympro.domain.dto.LockerReleaseReason
+import com.gympro.domain.dto.LockerStatus as LockerStatusDto
+import com.gympro.domain.dto.LockerUpdateRequest as LockerUpdateRequestV2
 import com.gympro.domain.dto.UpdateLockerRequest
 import com.gympro.domain.dto.VoidCheckInRequest
 import com.gympro.domain.model.AuditSeverity
@@ -14,6 +19,7 @@ import com.gympro.domain.model.Locker
 import com.gympro.domain.model.LockerStatus
 import com.gympro.domain.model.SubscriptionStatus
 import com.gympro.server.db.CheckInsTable
+import com.gympro.server.db.LockerAssignmentsTable
 import com.gympro.server.db.LockersTable
 import com.gympro.server.db.MembersTable
 import com.gympro.server.db.SubscriptionsTable
@@ -23,16 +29,38 @@ import com.gympro.server.service.MemberAndPlanService.Companion.toMember
 import com.gympro.server.service.MemberAndPlanService.Companion.toSubscription
 import com.gympro.server.ws.LiveMetricsBroadcaster
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
+
+/**
+ * Wire projection for Phase 2 locker management. It also carries the legacy `Locker` fields
+ * (`lockerNumber`, `currentCheckInId`, `updatedAtMs`) so existing Slice 1 clients keep decoding.
+ */
+@Serializable
+data class LockerView(
+    val id: String,
+    val number: String,
+    val lockerNumber: String,
+    val gender: LockerGender,
+    val zone: String,
+    val status: LockerStatusDto,
+    val currentMemberId: String? = null,
+    val currentMemberName: String? = null,
+    val currentCheckInId: String? = null,
+    val assignedAtMs: Long? = null,
+    val updatedAtMs: Long,
+)
 
 class CheckInAndLockerService(
     private val database: Database,
@@ -471,6 +499,249 @@ class CheckInAndLockerService(
         )
     }
 
+    fun listLockerViews(
+        status: LockerStatusDto?,
+        gender: LockerGender?,
+        zone: String?,
+    ): List<LockerView> = transaction(database) {
+        LockersTable.selectAll()
+            .orderBy(LockersTable.lockerNumber, SortOrder.ASC)
+            .map { it.toLockerView() }
+            .filter { view ->
+                (status == null || view.status == status) &&
+                    (gender == null || view.gender == gender) &&
+                    (zone.isNullOrBlank() || view.zone.equals(zone.trim(), ignoreCase = true))
+            }
+    }
+
+    fun createLockerV2InTx(
+        staffId: String,
+        request: LockerCreateRequestV2,
+        nowMs: Long = System.currentTimeMillis(),
+    ): LockerView = transaction(database) {
+        val number = request.number.trim()
+        if (number.isEmpty()) {
+            throw AppException(
+                status = HttpStatusCode.BadRequest,
+                code = "INVALID_LOCKER_NUMBER",
+                messageFa = "شماره کمد الزامی است.",
+            )
+        }
+        val exists = LockersTable.selectAll()
+            .where { LockersTable.lockerNumber eq number }
+            .limit(1)
+            .any()
+        if (exists) {
+            throw AppException(
+                status = HttpStatusCode.Conflict,
+                code = "LOCKER_EXISTS",
+                messageFa = "کمدی با این شماره قبلاً ثبت شده است.",
+            )
+        }
+        val lockerZone = request.zone.trim().ifEmpty { "MAIN" }
+        val id = UUID.randomUUID().toString()
+        LockersTable.insert {
+            it[LockersTable.id] = id
+            it[lockerNumber] = number
+            it[zone] = lockerZone
+            it[gender] = request.gender.name
+            it[status] = DB_STATUS_AVAILABLE
+            it[currentCheckInId] = null
+            it[currentMemberId] = null
+            it[assignedAt] = null
+            it[updatedAtMs] = nowMs
+        }
+        AuditService.appendInTx(
+            staffId = staffId,
+            actionType = "LOCKER_CREATED",
+            severity = AuditSeverity.INFO,
+            entityType = "LOCKER",
+            entityId = id,
+            description = "ایجاد کمد $number",
+            metadataJson = """{"number":"$number","gender":"${request.gender.name}","zone":"$lockerZone"}""",
+            timestampMs = nowMs,
+        )
+        LockersTable.selectAll().where { LockersTable.id eq id }.single().toLockerView()
+    }
+
+    fun updateLockerV2InTx(
+        staffId: String,
+        lockerId: String,
+        request: LockerUpdateRequestV2,
+        nowMs: Long = System.currentTimeMillis(),
+    ): LockerView = transaction(database) {
+        val existing = LockersTable.selectAll()
+            .where { LockersTable.id eq lockerId }
+            .limit(1)
+            .firstOrNull()
+            ?: throw AppException(
+                status = HttpStatusCode.NotFound,
+                code = "LOCKER_NOT_FOUND",
+                messageFa = "کمد مورد نظر یافت نشد.",
+            )
+        val existingStatus = lockerDtoStatus(existing[LockersTable.status])
+        val requestedStatus = request.status
+        if (existingStatus == LockerStatusDto.OCCUPIED) {
+            if (requestedStatus != null && requestedStatus != LockerStatusDto.OCCUPIED) {
+                throw AppException(
+                    status = HttpStatusCode.Conflict,
+                    code = "LOCKER_OCCUPIED",
+                    messageFa = "کمد در حال حاضر در اختیار عضو است.",
+                )
+            }
+        } else if (requestedStatus != null) {
+            if (requestedStatus == LockerStatusDto.OCCUPIED) {
+                throw AppException(
+                    status = HttpStatusCode.BadRequest,
+                    code = "INVALID_LOCKER_STATUS",
+                    messageFa = "وضعیت کمد را نمی‌توان به صورت دستی اشغال کرد.",
+                )
+            }
+        }
+
+        val newNumber = request.number?.trim()?.takeIf { it.isNotEmpty() }
+        if (newNumber != null && newNumber != existing[LockersTable.lockerNumber]) {
+            val duplicate = LockersTable.selectAll()
+                .where { (LockersTable.lockerNumber eq newNumber) and (LockersTable.id neq lockerId) }
+                .limit(1)
+                .any()
+            if (duplicate) {
+                throw AppException(
+                    status = HttpStatusCode.Conflict,
+                    code = "LOCKER_EXISTS",
+                    messageFa = "کمدی با این شماره قبلاً ثبت شده است.",
+                )
+            }
+        }
+        val newZone = request.zone?.trim()?.takeIf { it.isNotEmpty() }
+        val newGender = request.gender
+        val targetStatus = requestedStatus ?: existingStatus
+        LockersTable.update({ LockersTable.id eq lockerId }) {
+            if (newNumber != null) it[lockerNumber] = newNumber
+            if (newGender != null) it[gender] = newGender.name
+            if (newZone != null) it[zone] = newZone
+            it[status] = dbStatus(targetStatus)
+            if (targetStatus == LockerStatusDto.AVAILABLE) {
+                it[currentCheckInId] = null
+                it[currentMemberId] = null
+                it[assignedAt] = null
+            }
+            it[updatedAtMs] = nowMs
+        }
+        AuditService.appendInTx(
+            staffId = staffId,
+            actionType = "LOCKER_UPDATED",
+            severity = AuditSeverity.INFO,
+            entityType = "LOCKER",
+            entityId = lockerId,
+            description = "به‌روزرسانی کمد ${newNumber ?: existing[LockersTable.lockerNumber]}",
+            metadataJson = """{"status":"${targetStatus.name}"}""",
+            timestampMs = nowMs,
+        )
+        LockersTable.selectAll().where { LockersTable.id eq lockerId }.single().toLockerView()
+    }
+
+    fun forceReleaseLockerInTx(
+        staffId: String,
+        lockerId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): LockerView = transaction(database) {
+        val existing = LockersTable.selectAll()
+            .where { LockersTable.id eq lockerId }
+            .limit(1)
+            .firstOrNull()
+            ?: throw AppException(
+                status = HttpStatusCode.NotFound,
+                code = "LOCKER_NOT_FOUND",
+                messageFa = "کمد مورد نظر یافت نشد.",
+            )
+        if (lockerDtoStatus(existing[LockersTable.status]) != LockerStatusDto.OCCUPIED) {
+            throw AppException(
+                status = HttpStatusCode.Conflict,
+                code = "LOCKER_NOT_OCCUPIED",
+                messageFa = "کمد مورد نظر در حال حاضر اشغال نیست.",
+            )
+        }
+        val previousMemberId = existing[LockersTable.currentMemberId]
+        val previousCheckInId = existing[LockersTable.currentCheckInId]
+        LockersTable.update({ LockersTable.id eq lockerId }) {
+            it[status] = DB_STATUS_AVAILABLE
+            it[currentCheckInId] = null
+            it[currentMemberId] = null
+            it[assignedAt] = null
+            it[updatedAtMs] = nowMs
+        }
+        LockerAssignmentsTable.update({
+            (LockerAssignmentsTable.lockerId eq lockerId) and
+                LockerAssignmentsTable.releasedAt.isNull()
+        }) {
+            it[releasedAt] = nowMs.toString()
+            it[releaseReason] = LockerReleaseReason.STAFF_OVERRIDE.name
+        }
+        AuditService.appendInTx(
+            staffId = staffId,
+            actionType = "LOCKER_FORCE_RELEASED",
+            severity = AuditSeverity.WARNING,
+            entityType = "LOCKER",
+            entityId = lockerId,
+            description = "آزادسازی دستی کمد ${existing[LockersTable.lockerNumber]}",
+            metadataJson = buildString {
+                append("{")
+                append("\"lockerNumber\":\"${existing[LockersTable.lockerNumber]}\"")
+                if (previousMemberId != null) append(",\"previousMemberId\":\"$previousMemberId\"")
+                if (previousCheckInId != null) append(",\"previousCheckInId\":\"$previousCheckInId\"")
+                append("}")
+            },
+            timestampMs = nowMs,
+        )
+        broadcaster?.emitSnapshotInTx(nowMs)
+        LockersTable.selectAll().where { LockersTable.id eq lockerId }.single().toLockerView()
+    }
+
+    private fun ResultRow.toLockerView(): LockerView {
+        val memberId = this[LockersTable.currentMemberId]
+        val memberName = memberId?.let { id ->
+            MembersTable.selectAll()
+                .where { MembersTable.id eq id }
+                .limit(1)
+                .firstOrNull()
+                ?.get(MembersTable.fullName)
+        }
+        val storedStatus = this[LockersTable.status]
+        val mappedStatus = lockerDtoStatus(storedStatus)
+        return LockerView(
+            id = this[LockersTable.id],
+            number = this[LockersTable.lockerNumber],
+            lockerNumber = this[LockersTable.lockerNumber],
+            gender = runCatching { LockerGender.valueOf(this[LockersTable.gender]) }
+                .getOrDefault(LockerGender.ANY),
+            zone = this[LockersTable.zone],
+            status = mappedStatus,
+            currentMemberId = memberId,
+            currentMemberName = memberName,
+            currentCheckInId = this[LockersTable.currentCheckInId],
+            assignedAtMs = this[LockersTable.assignedAt]?.trim()?.toLongOrNull(),
+            updatedAtMs = this[LockersTable.updatedAtMs],
+        )
+    }
+
+    private fun lockerDtoStatus(dbStatus: String): LockerStatusDto = when (dbStatus) {
+        DB_STATUS_AVAILABLE -> LockerStatusDto.AVAILABLE
+        DB_STATUS_OCCUPIED -> LockerStatusDto.OCCUPIED
+        DB_STATUS_OUT_OF_SERVICE -> LockerStatusDto.MAINTENANCE
+        else -> throw AppException(
+            status = HttpStatusCode.InternalServerError,
+            code = "INVALID_LOCKER_STATUS",
+            messageFa = "وضعیت ذخیره‌شده کمد نامعتبر است.",
+        )
+    }
+
+    private fun dbStatus(status: LockerStatusDto): String = when (status) {
+        LockerStatusDto.AVAILABLE -> DB_STATUS_AVAILABLE
+        LockerStatusDto.OCCUPIED -> DB_STATUS_OCCUPIED
+        LockerStatusDto.MAINTENANCE -> DB_STATUS_OUT_OF_SERVICE
+    }
+
     private fun ResultRow.toLocker(): Locker = Locker(
         id = this[LockersTable.id],
         lockerNumber = this[LockersTable.lockerNumber],
@@ -479,4 +750,10 @@ class CheckInAndLockerService(
         currentCheckInId = this[LockersTable.currentCheckInId],
         updatedAtMs = this[LockersTable.updatedAtMs],
     )
+
+    companion object {
+        private const val DB_STATUS_AVAILABLE = "AVAILABLE"
+        private const val DB_STATUS_OCCUPIED = "OCCUPIED"
+        private const val DB_STATUS_OUT_OF_SERVICE = "OUT_OF_SERVICE"
+    }
 }

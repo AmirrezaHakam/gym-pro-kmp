@@ -142,6 +142,8 @@ class PosViewModel(
     private val _uiState = MutableStateFlow(PosUiState())
     val uiState: StateFlow<PosUiState> = _uiState.asStateFlow()
 
+    private var pendingCheckout: Pair<PosCheckoutRequest, String>? = null
+
     fun loadInitial(canSeeInventory: Boolean) {
         loadProducts(includeInactive = canSeeInventory && _uiState.value.showInactiveProducts)
         loadInvoices()
@@ -466,13 +468,17 @@ class PosViewModel(
             payments = state.paymentRows,
         )
 
+        val key = pendingCheckout?.takeIf { it.first == request }?.second
+            ?: IdempotencyKeyGenerator.newUuidV4()
+        pendingCheckout = request to key
+        _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
             posRepository.checkout(
                 request = request,
-                idempotencyKey = IdempotencyKeyGenerator.newUuidV4(),
+                idempotencyKey = key,
             ).fold(
                 onSuccess = { invoice ->
+                    pendingCheckout = null
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,

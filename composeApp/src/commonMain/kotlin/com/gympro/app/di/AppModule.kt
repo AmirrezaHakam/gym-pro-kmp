@@ -3,6 +3,8 @@ package com.gympro.app.di
 import com.gympro.app.feature.auth.AuthViewModel
 import com.gympro.app.feature.checkin.CheckInViewModel
 import com.gympro.app.feature.dashboard.DashboardViewModel
+import com.gympro.app.feature.gate.GateKioskViewModel
+import com.gympro.app.feature.lockers.LockerGridViewModel
 import com.gympro.app.feature.members.MembersViewModel
 import com.gympro.app.feature.pos.PosViewModel
 import com.gympro.app.feature.settings.SettingsViewModel
@@ -39,10 +41,17 @@ fun appModule(): Module = module {
         )
     }
     viewModel {
+        GateKioskViewModel(gateAndLockerRepository = get())
+    }
+    viewModel {
+        LockerGridViewModel(gateAndLockerRepository = get())
+    }
+    viewModel {
         MembersViewModel(
             memberRepository = get(),
             subscriptionRepository = get(),
             retentionSmsRepository = get(),
+            biometricRepository = get(),
             photoStore = get(),
         )
     }

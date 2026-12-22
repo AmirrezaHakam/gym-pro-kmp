@@ -1,11 +1,16 @@
 package com.gympro.data.repository
 
+import com.gympro.data.local.GymLocalCache
+import com.gympro.data.local.SessionScopedGymLocalCache
+import com.gympro.data.storage.AppConfigStore
+import com.gympro.data.storage.IdempotencyKeyGenerator
 import com.gympro.data.storage.TokenSession
 import com.gympro.data.storage.TokenStore
 import com.gympro.domain.dto.StaffSummaryDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.time.Clock
 
 sealed interface SessionState {
     data object Unauthenticated : SessionState
@@ -14,12 +19,26 @@ sealed interface SessionState {
 
 class SessionManager(
     private val tokenStore: TokenStore,
+    private val appConfigStore: AppConfigStore? = null,
+    private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val _sessionState = MutableStateFlow(initialSessionState(tokenStore))
     val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
     private val _isOffline = MutableStateFlow(false)
     val isOffline: StateFlow<Boolean> = _isOffline.asStateFlow()
+
+    init {
+        val restored = tokenStore.loadSession()
+        if (restored != null && restored.cacheSessionId == null && appConfigStore != null) {
+            tokenStore.saveSession(
+                restored.copy(
+                    serverBaseUrl = appConfigStore.getServerBaseUrl(),
+                    cacheSessionId = IdempotencyKeyGenerator.newUuidV4(),
+                )
+            )
+        }
+    }
 
     fun hasValidSession(): Boolean = tokenStore.loadSession()?.hasUsableTokens() == true
 
@@ -30,7 +49,12 @@ class SessionManager(
             _isOffline.value = false
             return
         }
-        tokenStore.saveSession(session)
+        tokenStore.saveSession(
+            session.copy(
+                serverBaseUrl = session.serverBaseUrl ?: appConfigStore?.getServerBaseUrl(),
+                cacheSessionId = IdempotencyKeyGenerator.newUuidV4(),
+            )
+        )
         _sessionState.value = SessionState.Authenticated(session.staff)
         _isOffline.value = false
     }
@@ -60,6 +84,32 @@ class SessionManager(
 
     fun currentStaff(): StaffSummaryDto? =
         (_sessionState.value as? SessionState.Authenticated)?.staff
+
+    internal fun scopedCache(cache: GymLocalCache): GymLocalCache {
+        val identity = cacheIdentity()
+        return SessionScopedGymLocalCache(
+            cache,
+            isCurrent = { cacheIdentity() == identity },
+            storageScope = {
+                val session = tokenStore.loadSession()
+                if (identity != null && session != null && cacheIdentity(session) == identity && session.expiresAtMs > nowMs()) {
+                    "${identity.serverUrl.length}:${identity.serverUrl}:${identity.staffId}:${identity.sessionId}:${session.expiresAtMs}"
+                } else {
+                    null
+                }
+            },
+        )
+    }
+
+    private data class CacheIdentity(val serverUrl: String, val staffId: String, val sessionId: String)
+
+    private fun cacheIdentity(session: TokenSession? = tokenStore.loadSession()): CacheIdentity? {
+        if (session == null) return null
+        val serverUrl = appConfigStore?.getServerBaseUrl() ?: return null
+        if (session.serverBaseUrl != serverUrl) return null
+        val sessionId = session.cacheSessionId ?: return null
+        return CacheIdentity(serverUrl, session.staff.id, sessionId)
+    }
 }
 
 private fun initialSessionState(tokenStore: TokenStore): SessionState {

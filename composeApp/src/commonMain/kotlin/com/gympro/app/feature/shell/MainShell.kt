@@ -30,7 +30,9 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -72,6 +74,10 @@ import com.gympro.app.feature.checkin.CheckInScreen
 import com.gympro.app.feature.checkin.CheckInViewModel
 import com.gympro.app.feature.dashboard.DashboardViewModel
 import com.gympro.app.feature.dashboard.OwnerLiveDashboardScreen
+import com.gympro.app.feature.gate.GateKioskScreen
+import com.gympro.app.feature.gate.GateKioskViewModel
+import com.gympro.app.feature.lockers.LockerGridScreen
+import com.gympro.app.feature.lockers.LockerGridViewModel
 import com.gympro.app.feature.members.MembersScreen
 import com.gympro.app.feature.members.MembersViewModel
 import com.gympro.app.feature.pos.PosScreen
@@ -93,7 +99,9 @@ import org.koin.compose.viewmodel.koinViewModel
 
 enum class MainDestination(val labelFa: String, val icon: ImageVector) {
     DASHBOARD("داشبورد", Icons.Default.Dashboard),
+    GATE_KIOSK("دروازه", Icons.Default.QrCodeScanner),
     CHECK_IN("پذیرش", Icons.Default.HowToReg),
+    LOCKERS("کمدها", Icons.Default.Lock),
     MEMBERS("اعضا", Icons.Default.Groups),
     POS("بوفه", Icons.Default.PointOfSale),
     SHIFT("مالی", Icons.Default.AccountBalanceWallet),
@@ -109,7 +117,9 @@ fun MainShell(
     val isOffline by shellViewModel.isOffline.collectAsStateWithLifecycle()
 
     val dashboardViewModel: DashboardViewModel = koinViewModel()
+    val gateKioskViewModel: GateKioskViewModel = koinViewModel()
     val checkInViewModel: CheckInViewModel = koinViewModel()
+    val lockerGridViewModel: LockerGridViewModel = koinViewModel()
     val membersViewModel: MembersViewModel = koinViewModel()
     val posViewModel: PosViewModel = koinViewModel()
     val shiftViewModel: ShiftViewModel = koinViewModel()
@@ -118,7 +128,9 @@ fun MainShell(
     val canViewDashboard = RbacPolicy.hasPermission(staff.role, Permission.VIEW_DASHBOARD_ANALYTICS)
     val railDestinations = buildList {
         if (canViewDashboard) add(MainDestination.DASHBOARD)
+        add(MainDestination.GATE_KIOSK)
         add(MainDestination.CHECK_IN)
+        add(MainDestination.LOCKERS)
         add(MainDestination.MEMBERS)
         add(MainDestination.POS)
         add(MainDestination.SHIFT)
@@ -126,7 +138,9 @@ fun MainShell(
     }
     val compactBottomDestinations = buildList {
         if (canViewDashboard) add(MainDestination.DASHBOARD)
+        add(MainDestination.GATE_KIOSK)
         add(MainDestination.CHECK_IN)
+        add(MainDestination.LOCKERS)
         add(MainDestination.MEMBERS)
         add(MainDestination.POS)
         add(MainDestination.SHIFT)
@@ -218,7 +232,9 @@ fun MainShell(
                             staff = staff,
                             expanded = true,
                             dashboardViewModel = dashboardViewModel,
+                            gateKioskViewModel = gateKioskViewModel,
                             checkInViewModel = checkInViewModel,
+                            lockerGridViewModel = lockerGridViewModel,
                             membersViewModel = membersViewModel,
                             posViewModel = posViewModel,
                             shiftViewModel = shiftViewModel,
@@ -284,7 +300,9 @@ fun MainShell(
                         staff = staff,
                         expanded = false,
                         dashboardViewModel = dashboardViewModel,
+                        gateKioskViewModel = gateKioskViewModel,
                         checkInViewModel = checkInViewModel,
+                        lockerGridViewModel = lockerGridViewModel,
                         membersViewModel = membersViewModel,
                         posViewModel = posViewModel,
                         shiftViewModel = shiftViewModel,
@@ -324,7 +342,9 @@ private fun DestinationContent(
     staff: StaffSummaryDto,
     expanded: Boolean,
     dashboardViewModel: DashboardViewModel,
+    gateKioskViewModel: GateKioskViewModel,
     checkInViewModel: CheckInViewModel,
+    lockerGridViewModel: LockerGridViewModel,
     membersViewModel: MembersViewModel,
     posViewModel: PosViewModel,
     shiftViewModel: ShiftViewModel,
@@ -337,11 +357,19 @@ private fun DestinationContent(
             viewModel = dashboardViewModel,
             expanded = expanded,
         )
+        MainDestination.GATE_KIOSK -> GateKioskScreen(
+            viewModel = gateKioskViewModel,
+            expanded = expanded,
+        )
         MainDestination.CHECK_IN -> CheckInScreen(
             viewModel = checkInViewModel,
             actorRole = staff.role,
             expanded = expanded,
             onShiftRefreshNeeded = onShiftRefreshNeeded,
+        )
+        MainDestination.LOCKERS -> LockerGridScreen(
+            viewModel = lockerGridViewModel,
+            expanded = expanded,
         )
         MainDestination.MEMBERS -> MembersScreen(
             viewModel = membersViewModel,

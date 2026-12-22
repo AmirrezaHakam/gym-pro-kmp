@@ -3,11 +3,16 @@ package com.gympro.data.local
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.gympro.data.remote.HttpClientFactory
+import com.gympro.data.repository.SessionManager
+import com.gympro.data.storage.InMemoryAppConfigStore
+import com.gympro.data.storage.InMemoryTokenStore
+import com.gympro.data.storage.TokenSession
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.LiveMetricsSnapshotDto
 import com.gympro.domain.dto.OwnerDashboardDto
 import com.gympro.domain.dto.ShiftDetailDto
 import com.gympro.domain.dto.ShiftSummaryDto
+import com.gympro.domain.dto.StaffSummaryDto
 import com.gympro.domain.model.CheckIn
 import com.gympro.domain.model.CheckInStatus
 import com.gympro.domain.model.Expense
@@ -28,6 +33,7 @@ import com.gympro.domain.model.PlanType
 import com.gympro.domain.model.Product
 import com.gympro.domain.model.Shift
 import com.gympro.domain.model.ShiftStatus
+import com.gympro.domain.model.StaffRole
 import com.gympro.domain.model.Subscription
 import com.gympro.domain.model.SubscriptionStatus
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +47,55 @@ import kotlin.test.assertNull
 
 class RoomCacheRoundTripTest {
     private val json = HttpClientFactory.createJson()
+
+    @Test
+    fun memberCacheIsIsolatedByStaffServerAndSessionExpiry() = runTest {
+        val db = Room.inMemoryDatabaseBuilder<GymCacheDatabase>()
+            .setDriver(BundledSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
+            .build()
+        try {
+            val cache = RoomGymLocalCache(db, json)
+            val config = InMemoryAppConfigStore(initialBaseUrl = "https://first.example")
+            val tokens = InMemoryTokenStore()
+            var now = 100L
+            val sessions = SessionManager(tokens, config) { now }
+            fun signIn(id: String) {
+                val staff = StaffSummaryDto(id, id, id, "", StaffRole.RECEPTIONIST, false, true)
+                sessions.onAuthenticated(TokenSession("access", "refresh", 200, staff, "device"))
+            }
+            val member = Member("m1", "GYM-1001", "Cached Member", "09121234567", createdAtMs = 1, updatedAtMs = 1)
+            signIn("first")
+            val firstRequest = sessions.scopedCache(cache)
+            firstRequest.upsertMember(member)
+            val restored = SessionManager(tokens, config) { now }
+            assertEquals(member, restored.scopedCache(cache).getMemberById(member.id))
+
+            signIn("second")
+            val secondScope = sessions.scopedCache(cache)
+            assertNull(secondScope.getMemberById(member.id))
+            firstRequest.upsertMember(member)
+            assertEquals(emptyList(), secondScope.searchMembers("", 10, 0))
+            secondScope.upsertMember(member)
+
+            config.setServerBaseUrl("https://second.example")
+            signIn("second")
+            val secondServer = sessions.scopedCache(cache)
+            assertNull(secondServer.getMemberById(member.id))
+            secondServer.upsertMember(member)
+            now = 200
+            assertNull(secondServer.getMemberById(member.id))
+
+            now = 150
+            secondServer.upsertMember(member)
+            sessions.onLoggedOut()
+            assertNull(secondServer.getMemberById(member.id))
+            signIn("second")
+            assertNull(sessions.scopedCache(cache).getMemberById(member.id))
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun roomCacheEntitiesRoundTripWithBundledSqliteDriver() = runTest {

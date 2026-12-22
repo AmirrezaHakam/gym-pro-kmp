@@ -76,7 +76,7 @@ private class ClientStack(
         initialBaseUrl = baseUrl,
         deviceName = deviceName,
     )
-    val sessionManager = SessionManager(tokenStore)
+    val sessionManager = SessionManager(tokenStore, appConfigStore)
     val db: GymCacheDatabase = Room.databaseBuilder<GymCacheDatabase>(
         name = File(cacheDir, "gym-cache.db").absolutePath,
     )

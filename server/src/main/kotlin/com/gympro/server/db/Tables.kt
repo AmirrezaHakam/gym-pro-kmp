@@ -166,8 +166,11 @@ object LockersTable : Table("lockers") {
     val id = text("id")
     val lockerNumber = text("locker_number")
     val zone = text("zone")
+    val gender = text("gender")
     val status = text("status")
     val currentCheckInId = text("current_check_in_id").nullable()
+    val currentMemberId = text("current_member_id").nullable()
+    val assignedAt = text("assigned_at").nullable()
     val updatedAtMs = long("updated_at_ms")
     override val primaryKey = PrimaryKey(id)
 }
@@ -185,6 +188,9 @@ object CheckInsTable : Table("check_ins") {
     val checkedInAtMs = long("checked_in_at_ms")
     val checkedOutAtMs = long("checked_out_at_ms").nullable()
     val notes = text("notes")
+    val entryMethod = text("entry_method").nullable()
+    val exitMethod = text("exit_method").nullable()
+    val deviceId = text("device_id").nullable()
     override val primaryKey = PrimaryKey(id)
 }
 
@@ -231,15 +237,16 @@ object AuditLogsTable : Table("audit_logs") {
     override val primaryKey = PrimaryKey(id)
 }
 
-object IdempotencyKeysTable : Table("idempotency_keys") {
+object IdempotencyKeysTable : Table("scoped_idempotency_keys") {
     val idempotencyKey = text("idempotency_key")
     val staffId = text("staff_id")
     val endpoint = text("endpoint")
     val requestHash = text("request_hash")
-    val responseStatus = integer("response_status")
-    val responseBody = text("response_body")
+    val state = text("state")
+    val responseStatus = integer("response_status").nullable()
+    val responseBody = text("response_body").nullable()
     val createdAtMs = long("created_at_ms")
-    override val primaryKey = PrimaryKey(idempotencyKey)
+    override val primaryKey = PrimaryKey(staffId, endpoint, idempotencyKey)
 }
 
 object ProductsTable : Table("products") {
@@ -313,5 +320,37 @@ object SmsLogsTable : Table("sms_logs") {
     val errorMessage = text("error_message").nullable()
     val sentByStaffId = text("sent_by_staff_id").nullable()
     val createdAtMs = long("created_at_ms")
+    override val primaryKey = PrimaryKey(id)
+}
+
+object LockerAssignmentsTable : Table("locker_assignments") {
+    val id = text("id")
+    val lockerId = text("locker_id")
+    val memberId = text("member_id")
+    val attendanceId = text("attendance_id").nullable()
+    val assignedAt = text("assigned_at")
+    val releasedAt = text("released_at").nullable()
+    val releaseReason = text("release_reason").nullable()
+    override val primaryKey = PrimaryKey(id)
+}
+
+object BiometricCredentialsTable : Table("biometric_credentials") {
+    val id = text("id")
+    val memberId = text("member_id")
+    val type = text("type")
+    val provider = text("provider")
+    val templateEncrypted = text("template_encrypted")
+    val qualityScore = double("quality_score").nullable()
+    val createdAt = text("created_at")
+    val revokedAt = text("revoked_at").nullable()
+    override val primaryKey = PrimaryKey(id)
+}
+
+object BiometricConsentsTable : Table("biometric_consents") {
+    val id = text("id")
+    val memberId = text("member_id")
+    val consentGiven = integer("consent_given")
+    val signedAt = text("signed_at")
+    val revokedAt = text("revoked_at").nullable()
     override val primaryKey = PrimaryKey(id)
 }

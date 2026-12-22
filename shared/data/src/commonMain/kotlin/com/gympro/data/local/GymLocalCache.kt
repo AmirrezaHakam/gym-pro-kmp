@@ -14,6 +14,13 @@ import com.gympro.domain.model.Product
 import com.gympro.domain.model.Subscription
 
 interface GymLocalCache {
+    // Implementations switch owners and run the operation under the same storage lock.
+    suspend fun <T> withScope(
+        isCurrent: () -> Boolean,
+        storageScope: () -> String?,
+        block: suspend GymLocalCache.() -> T,
+    ): T?
+
     // Current shift
     suspend fun getCurrentShift(): ShiftDetailDto?
     suspend fun saveCurrentShift(shift: ShiftDetailDto)

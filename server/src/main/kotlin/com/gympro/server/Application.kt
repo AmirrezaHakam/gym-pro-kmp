@@ -9,13 +9,16 @@ import com.gympro.server.db.sqliteFilePath
 import com.gympro.server.db.tryLockDatabase
 import com.gympro.server.db.StaffUsersTable
 import com.gympro.server.plugins.AppException
+import com.gympro.server.routes.registerPhase2Routes
 import com.gympro.server.routes.registerSlice1Routes
 import com.gympro.server.routes.registerSlice2Routes
 import com.gympro.server.routes.registerSlice3Routes
 import com.gympro.server.security.JwtService
 import com.gympro.server.security.PinRateLimiter
+import com.gympro.server.service.AccessScanService
 import com.gympro.server.service.AuthService
 import com.gympro.server.service.BackupService
+import com.gympro.server.service.BiometricService
 import com.gympro.server.service.CheckInAndLockerService
 import com.gympro.server.service.DashboardService
 import com.gympro.server.service.ExpenseService
@@ -136,11 +139,14 @@ fun Application.gymProModule(
     val rateLimiter = PinRateLimiter()
     val broadcaster = LiveMetricsBroadcaster(jsonSerializer)
     val idempotencyService = IdempotencyService(dbHandle.database, jsonSerializer)
+    idempotencyService.markInterruptedReservations()
     val authService = AuthService(dbHandle.database, config, jwtService, rateLimiter)
     val shiftService = ShiftService(dbHandle.database, broadcaster)
     val memberAndPlanService = MemberAndPlanService(dbHandle.database)
     val subscriptionService = SubscriptionService(broadcaster)
     val checkInAndLockerService = CheckInAndLockerService(dbHandle.database, broadcaster)
+    val accessScanService = AccessScanService(dbHandle.database, config, broadcaster)
+    val biometricService = BiometricService(dbHandle.database, config)
     val productAndInventoryService = ProductAndInventoryService(dbHandle.database)
     val walletService = WalletService(dbHandle.database, broadcaster)
     val posAndInvoiceService = PosAndInvoiceService(dbHandle.database, broadcaster)
@@ -375,6 +381,7 @@ fun Application.gymProModule(
         registerSlice1Routes(
             config = config,
             dbHandle = dbHandle,
+            json = jsonSerializer,
             idempotency = idempotencyService,
             authService = authService,
             shiftService = shiftService,
@@ -403,6 +410,12 @@ fun Application.gymProModule(
             systemHealthService = systemHealthService,
             broadcaster = broadcaster,
             smsService = smsService,
+        )
+        registerPhase2Routes(
+            json = jsonSerializer,
+            checkInAndLockerService = checkInAndLockerService,
+            accessScanService = accessScanService,
+            biometricService = biometricService,
         )
 
         val webDir = config.webDir?.let(::File)

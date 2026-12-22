@@ -19,8 +19,9 @@ import androidx.room.RoomDatabaseConstructor
         ExpenseEntity::class,
         ShiftHistoryEntity::class,
         DashboardSnapshotEntity::class,
+        CacheScopeEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 @ConstructedBy(GymCacheDatabaseConstructor::class)
@@ -37,6 +38,7 @@ abstract class GymCacheDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
     abstract fun shiftHistoryDao(): ShiftHistoryDao
     abstract fun dashboardDao(): DashboardDao
+    abstract fun cacheScopeDao(): CacheScopeDao
 }
 
 @Suppress("KotlinNoActualForExpect", "NO_ACTUAL_FOR_EXPECT")

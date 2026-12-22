@@ -41,6 +41,9 @@ import com.gympro.server.config.ServerConfig
 import com.gympro.server.db.CheckInsTable
 import com.gympro.server.db.DatabaseHandle
 import com.gympro.server.db.SubscriptionsTable
+import com.gympro.server.security.TokenHashUtil
+import com.gympro.server.service.IdempotencyService
+import com.gympro.server.service.MemberPhotoService
 import com.gympro.server.sms.SmsDispatchResult
 import com.gympro.server.sms.SmsProvider
 import io.ktor.client.HttpClient
@@ -55,8 +58,14 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.content.OutgoingContent
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -66,11 +75,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class Tier1FeaturesV140Test {
@@ -124,6 +135,130 @@ class Tier1FeaturesV140Test {
             0x1A.toByte(),
             0x0A.toByte(),
         ) + ByteArray(extraPadding) { ((it + 17) % 200).toByte() }
+
+    @Test
+    fun `SMS reservation blocks concurrent dispatch and scopes replay by staff`() = testApplication {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val dispatches = AtomicInteger()
+        val reminderText = "Appointment reminder"
+        val provider = object : SmsProvider {
+            override val type = SmsProviderType.MOCK
+
+            override suspend fun send(mobile: String, message: String): SmsDispatchResult {
+                if (message == reminderText && dispatches.incrementAndGet() == 1) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                return SmsDispatchResult(true, SmsSendStatus.MOCK_SENT)
+            }
+        }
+        lateinit var database: DatabaseHandle
+        application { database = gymProModule(tempConfig(), smsProviderOverride = provider) }
+        val client = jsonClient()
+        val owner = client.login("owner", "OwnerPassword123")
+        val key = UUID.randomUUID().toString()
+        client.post("/api/v1/staff") {
+            header(HttpHeaders.Authorization, "Bearer ${owner.accessToken}")
+            header("Idempotency-Key", key)
+            contentType(ContentType.Application.Json)
+            setBody(CreateStaffRequest("Test Staff", "smsstaff", "09120001112", StaffRole.RECEPTIONIST, "TestPassword123"))
+        }.also { assertEquals(HttpStatusCode.Created, it.status) }
+        val other = client.login("smsstaff", "TestPassword123")
+        val member = client.createIdempotencyTestMember(owner.accessToken, key)
+        val endpoint = "/api/v1/sms/send-reminder"
+        val request = SendReminderRequest(member.id, SmsTemplateType.CUSTOM, reminderText)
+
+        suspend fun reminder(token: String, id: String, payload: SendReminderRequest = request) = client.post(endpoint) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", id)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(payload))
+        }
+
+        val ownerResult = coroutineScope {
+            val first = async { reminder(owner.accessToken, key) }
+            try {
+                withTimeout(10_000) { entered.await() }
+                val busy = withTimeout(10_000) { reminder(owner.accessToken, key) }
+                assertEquals(HttpStatusCode.Conflict, busy.status)
+                assertEquals("IDEMPOTENCY_IN_PROGRESS", busy.body<ApiErrorResponse>().error.code)
+                assertEquals(1, dispatches.get())
+            } finally {
+                release.complete(Unit)
+            }
+            first.await().also { assertEquals(HttpStatusCode.Created, it.status) }.body<SmsLog>()
+        }
+        assertEquals(ownerResult.id, reminder(owner.accessToken, key).body<SmsLog>().id)
+        val otherResult = reminder(other.accessToken, key).also {
+            assertEquals(HttpStatusCode.Created, it.status)
+        }.body<SmsLog>()
+        assertNotEquals(ownerResult.id, otherResult.id)
+        assertEquals(2, dispatches.get())
+        val mismatch = reminder(owner.accessToken, key, request.copy(customMessage = "Changed"))
+        assertEquals(HttpStatusCode.UnprocessableEntity, mismatch.status)
+        assertEquals("IDEMPOTENCY_KEY_REUSED", mismatch.body<ApiErrorResponse>().error.code)
+
+        val interruptedKey = UUID.randomUUID().toString()
+        val store = IdempotencyService(database.database, json)
+        val operation = "POST $endpoint"
+        store.reserve(
+            IdempotencyService.RequestScope(
+                owner.staff.id, operation, interruptedKey,
+                TokenHashUtil.sha256Hex("$operation|${json.encodeToString(request)}"),
+            )
+        )
+        store.markInterruptedReservations()
+        val uncertain = reminder(owner.accessToken, interruptedKey)
+        assertEquals(HttpStatusCode.Conflict, uncertain.status)
+        assertEquals("IDEMPOTENCY_OUTCOME_UNKNOWN", uncertain.body<ApiErrorResponse>().error.code)
+        assertEquals(2, dispatches.get())
+    }
+
+    @Test
+    fun `body limits apply before decoding and accept a photo exactly at its limit`() = testApplication {
+        application { gymProModule(tempConfig()) }
+        val client = jsonClient()
+        val token = client.login("owner", "OwnerPassword123").accessToken
+        val member = client.createIdempotencyTestMember(token, UUID.randomUUID().toString())
+        val photoPath = "/api/v1/members/${member.id}/photo"
+
+        val oversizedMutation = client.post("/api/v1/members") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", UUID.randomUUID().toString())
+            setBody(object : OutgoingContent.ReadChannelContent() {
+                override val contentType = ContentType.Application.Json
+                override fun readFrom() = ByteReadChannel(ByteArray(256 * 1024 + 1))
+            })
+        }
+        assertEquals(HttpStatusCode.PayloadTooLarge, oversizedMutation.status)
+        assertEquals("REQUEST_BODY_TOO_LARGE", oversizedMutation.body<ApiErrorResponse>().error.code)
+
+        val oversizedJson = client.post(photoPath) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("{".repeat(280_000))
+        }
+        assertEquals(HttpStatusCode.PayloadTooLarge, oversizedJson.status)
+        assertEquals("PHOTO_TOO_LARGE", oversizedJson.body<ApiErrorResponse>().error.code)
+
+        suspend fun upload(bytes: ByteArray) = client.post(photoPath) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(UploadMemberPhotoRequest(Base64.getEncoder().encodeToString(bytes)))
+        }
+        val max = MemberPhotoService.MAX_PHOTO_BYTES
+        assertEquals(HttpStatusCode.OK, upload(sampleJpegBytes(max - 4)).status)
+        assertEquals(HttpStatusCode.PayloadTooLarge, upload(sampleJpegBytes(max - 3)).status)
+    }
+
+    private suspend fun HttpClient.createIdempotencyTestMember(token: String, key: String): Member =
+        post("/api/v1/members") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", key)
+            contentType(ContentType.Application.Json)
+            setBody(CreateMemberRequest(fullName = "Test Member", mobile = "09120002222"))
+        }.also { assertEquals(HttpStatusCode.Created, it.status) }.body<MemberDetailDto>().member
 
     @Test
     fun `churn radar detects inactive and expiring without renewal, excludes queued renewals, and tracks reminders`() =

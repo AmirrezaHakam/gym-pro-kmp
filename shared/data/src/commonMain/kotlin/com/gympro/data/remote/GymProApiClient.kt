@@ -1,6 +1,8 @@
 package com.gympro.data.remote
 
 import com.gympro.data.storage.AppConfigStore
+import com.gympro.domain.dto.AccessScanRequest
+import com.gympro.domain.dto.AccessScanResultDto
 import com.gympro.domain.dto.ActiveCheckInDto
 import com.gympro.domain.dto.AdjustInventoryRequest
 import com.gympro.domain.dto.ApiErrorResponse
@@ -9,6 +11,8 @@ import com.gympro.domain.dto.AuditVerifyResponse
 import com.gympro.domain.dto.AuthResponse
 import com.gympro.domain.dto.BackupResponse
 import com.gympro.domain.dto.BackupVerifyResponse
+import com.gympro.domain.dto.BiometricCredentialSummaryDto
+import com.gympro.domain.dto.BiometricEnrollRequest
 import com.gympro.domain.dto.ChangePasswordRequest
 import com.gympro.domain.dto.CheckInResultDto
 import com.gympro.domain.dto.CloseShiftRequest
@@ -28,6 +32,11 @@ import com.gympro.domain.dto.FinancialSummaryReportDto
 import com.gympro.domain.dto.FreezeSubscriptionRequest
 import com.gympro.domain.dto.ItemsResponse
 import com.gympro.domain.dto.LoginRequest
+import com.gympro.domain.dto.LockerCreateRequest
+import com.gympro.domain.dto.LockerGender
+import com.gympro.domain.dto.LockerStatus
+import com.gympro.domain.dto.LockerUpdateRequest
+import com.gympro.domain.dto.LockerViewDto
 import com.gympro.domain.dto.MemberDetailDto
 import com.gympro.domain.dto.MemberSummaryDto
 import com.gympro.domain.dto.OpenShiftRequest
@@ -69,6 +78,7 @@ import com.gympro.domain.model.Product
 import com.gympro.domain.model.SmsLog
 import com.gympro.domain.model.WalletLedgerEntry
 import io.ktor.client.HttpClient
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -374,9 +384,15 @@ class GymProApiClient(
 
     // --- Lockers & Check-Ins ---
 
-    suspend fun listLockers(zone: String? = null): List<Locker> =
-        executeJson<ItemsResponse<Locker>> {
+    suspend fun listLockers(
+        status: LockerStatus? = null,
+        gender: LockerGender? = null,
+        zone: String? = null,
+    ): List<LockerViewDto> =
+        executeJson<ItemsResponse<LockerViewDto>> {
             httpClient.get("${baseUrl()}/api/v1/lockers") {
+                status?.let { parameter("status", it.name) }
+                gender?.let { parameter("gender", it.name) }
                 zone?.takeIf { it.isNotBlank() }?.let { parameter("zone", it) }
             }
         }.items
@@ -404,6 +420,67 @@ class GymProApiClient(
                 idempotencyKey?.let { header("Idempotency-Key", it) }
                 setBody(request)
             }
+        }
+
+    // --- Phase 2: Biometrics & Lockers ---
+
+    suspend fun scanAccess(request: AccessScanRequest): AccessScanResultDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/access/scan") {
+                contentType(ContentType.Application.Json)
+                setBody(request)
+            }
+        }
+
+    suspend fun createLocker(request: LockerCreateRequest): LockerViewDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/lockers") {
+                contentType(ContentType.Application.Json)
+                setBody(request)
+            }
+        }
+
+    suspend fun updateLocker(
+        lockerId: String,
+        request: LockerUpdateRequest,
+    ): LockerViewDto =
+        executeJson {
+            httpClient.patch("${baseUrl()}/api/v1/lockers/$lockerId") {
+                contentType(ContentType.Application.Json)
+                setBody(request)
+            }
+        }
+
+    suspend fun forceReleaseLocker(lockerId: String): LockerViewDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/lockers/$lockerId/force-release") {
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+        }
+
+    suspend fun enrollBiometric(
+        memberId: String,
+        request: BiometricEnrollRequest,
+    ): BiometricCredentialSummaryDto =
+        executeJson {
+            httpClient.post("${baseUrl()}/api/v1/members/$memberId/biometrics") {
+                contentType(ContentType.Application.Json)
+                setBody(request)
+            }
+        }
+
+    suspend fun listBiometrics(memberId: String): List<BiometricCredentialSummaryDto> =
+        executeJson<ItemsResponse<BiometricCredentialSummaryDto>> {
+            httpClient.get("${baseUrl()}/api/v1/members/$memberId/biometrics")
+        }.items
+
+    suspend fun revokeBiometric(
+        memberId: String,
+        credentialId: String,
+    ): BiometricCredentialSummaryDto =
+        executeJson {
+            httpClient.delete("${baseUrl()}/api/v1/members/$memberId/biometrics/$credentialId")
         }
 
     suspend fun listActiveCheckIns(): List<ActiveCheckInDto> =
