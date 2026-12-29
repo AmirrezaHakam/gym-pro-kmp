@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: quiet
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!**/*.lock"
+    - "!**/build/**"
+    - "!kotlin-js-store/**"
+    - "!gym-pro-kmp/**"
+    - "!server/backups/**"
+    - "!server/data/**"
+    - "!server/logs/**"
+  path_instructions:
+    - path: "server/src/main/kotlin/**"
+      instructions: >
+        Prioritize OWASP Top 10:2025 (A01 server-side authorization/tenant scope, A02 secrets/unsafe defaults,
+        A05 SQL/command injection, A07 auth/session expiry, A10 fail-safe errors), strict boundary validation,
+        timeouts/cancellation, idempotency for mutations, atomic transactions, and concurrency/leak risks.
+        Skip formatting or style nitpicks.
+    - path: "server/src/main/resources/db/**"
+      instructions: >
+        Check migration safety (non-destructive staging, nulls/duplicates/orphans), foreign keys, uniqueness
+        constraints, index alignment, lock risk, and rollback safety.
+    - path: "shared/**/*.kt"
+      instructions: >
+        Check multiplatform compatibility, nullability/contract mismatches, serialization edge cases,
+        business invariants, and silent catch/except blocks. Flag spec drift against SPECS/ or AGENTS.md.
+    - path: "composeApp/src/**/*.kt"
+      instructions: >
+        Focus on state bugs, lifecycle/coroutine leaks, duplicate submission guards, loading/empty/error/offline
+        states, and Compose contentDescription/accessibility barriers. Avoid cosmetic layout nitpicks.
+    - path: "**/*Test*.kt"
+      instructions: >
+        Flag weakened, skipped, or deleted assertions, brittle mocks, and missing boundary/error-path tests.
+chat:
+  auto_reply: true
